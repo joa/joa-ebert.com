@@ -43,6 +43,7 @@ const cloudClumping = 0.3
 const cloudClumpScale = 320.0
 const cloudShadowSteps = S.lowSpec ? 2 : 3
 const overcast = 0.01
+const forestCoverage = 0.6
 const depthOfField = 1.2
 const dofFocusNear = 1.0
 const dofFocusFar = 10000
@@ -703,6 +704,7 @@ export class TimeSystem {
     p.cloudClumping = L(kA.cloudClumping, kB.cloudClumping, cloudClumping)
     p.cloudClumpScale = L(kA.cloudClumpScale, kB.cloudClumpScale, cloudClumpScale)
     p.mountainSteps = L(kA.mountainSteps, kB.mountainSteps, 64)
+    p.forestCoverage = L(kA.forestCoverage, kB.forestCoverage, forestCoverage)
     p.rain = L(kA.rain, kB.rain, rain)
     p.lensFlareIntensity = L(kA.lensFlareIntensity, kB.lensFlareIntensity, 0.26)
     p.grainStrength = L(kA.grainStrength, kB.grainStrength, 0.072)

@@ -167,54 +167,58 @@ export class FlagDayModule extends EventModule {
       },
     ]
 
-    this.#flagGBufferPipeline = device.createRenderPipeline({
-      label: "flag-gbuffer",
-      layout: pLayout(frameBindGroupLayout),
-      vertex: { module: mod(this.#flagShader), entryPoint: "vertexMain", buffers: FLAG_VERTEX_BUFFERS },
-      fragment: { module: mod(this.#flagShader), entryPoint: "fragmentMain", targets: MRT_TARGETS },
-      depthStencil: DEPTH_WRITE,
-      primitive: { topology: "triangle-list", cullMode: "none" },
-    })
-
-    this.#flagShadowPipeline = device.createRenderPipeline({
-      label: "flag-shadow",
-      layout: pLayout(frameBindGroupLayout),
-      vertex: { module: mod("flag-shadow.wgsl"), entryPoint: "vertexMain", buffers: FLAG_SHADOW_VERTEX_BUFFERS },
-      fragment: { module: mod("flag-shadow.wgsl"), entryPoint: "fragmentMain", targets: [] },
-      depthStencil: DEPTH_WRITE_SHADOW,
-      primitive: { topology: "triangle-list", cullMode: "none" },
-    })
-
-    this.#poleMeshPipeline = device.createRenderPipeline({
-      label: "pole-gbuffer",
-      layout: pLayout(frameBindGroupLayout, meshPassLayout, emptyBindGroupLayout, objectBindGroupLayout),
-      vertex: { module: mod("event-mesh.wgsl"), entryPoint: "vertexMain", buffers: EVENT_MESH_VERTEX_BUFFERS },
-      fragment: { module: mod("event-mesh.wgsl"), entryPoint: "fragmentMain", targets: MRT_TARGETS },
-      depthStencil: DEPTH_WRITE,
-      primitive: { topology: "triangle-list", cullMode: "back" },
-    })
-
-    this.#poleShadowPipeline = device.createRenderPipeline({
-      label: "pole-shadow",
-      layout: pLayout(frameBindGroupLayout, emptyBindGroupLayout, emptyBindGroupLayout, objectBindGroupLayout),
-      vertex: { module: mod("event-shadow.wgsl"), entryPoint: "vertexMain", buffers: [EVENT_MESH_VERTEX_BUFFERS[0]] },
-      fragment: { module: mod("event-shadow.wgsl"), entryPoint: "fragmentMain", targets: [] },
-      depthStencil: DEPTH_WRITE_SHADOW,
-      primitive: { topology: "triangle-list", cullMode: "back" },
-    })
-
-    this.#fireworksPipeline = device.createRenderPipeline({
-      label: "fireworks",
-      layout: pLayout(frameBindGroupLayout),
-      vertex: { module: mod("fireworks.wgsl"), entryPoint: "vertexMain", buffers: FIREWORKS_VERTEX_BUFFERS },
-      fragment: {
-        module: mod("fireworks.wgsl"),
-        entryPoint: "fragmentMain",
-        targets: [{ format: SCENE_FORMAT, blend: ADDITIVE_BLEND }],
-      },
-      depthStencil: DEPTH_TEST_ONLY,
-      primitive: { topology: "triangle-strip" },
-    })
+    // Compiled in parallel off the GPU process's main thread (see createAllPipelines).
+    const [flagGBuffer, flagShadow, poleMesh, poleShadow, fireworks] = await Promise.all([
+      device.createRenderPipelineAsync({
+        label: "flag-gbuffer",
+        layout: pLayout(frameBindGroupLayout),
+        vertex: { module: mod(this.#flagShader), entryPoint: "vertexMain", buffers: FLAG_VERTEX_BUFFERS },
+        fragment: { module: mod(this.#flagShader), entryPoint: "fragmentMain", targets: MRT_TARGETS },
+        depthStencil: DEPTH_WRITE,
+        primitive: { topology: "triangle-list", cullMode: "none" },
+      }),
+      device.createRenderPipelineAsync({
+        label: "flag-shadow",
+        layout: pLayout(frameBindGroupLayout),
+        vertex: { module: mod("flag-shadow.wgsl"), entryPoint: "vertexMain", buffers: FLAG_SHADOW_VERTEX_BUFFERS },
+        fragment: { module: mod("flag-shadow.wgsl"), entryPoint: "fragmentMain", targets: [] },
+        depthStencil: DEPTH_WRITE_SHADOW,
+        primitive: { topology: "triangle-list", cullMode: "none" },
+      }),
+      device.createRenderPipelineAsync({
+        label: "pole-gbuffer",
+        layout: pLayout(frameBindGroupLayout, meshPassLayout, emptyBindGroupLayout, objectBindGroupLayout),
+        vertex: { module: mod("event-mesh.wgsl"), entryPoint: "vertexMain", buffers: EVENT_MESH_VERTEX_BUFFERS },
+        fragment: { module: mod("event-mesh.wgsl"), entryPoint: "fragmentMain", targets: MRT_TARGETS },
+        depthStencil: DEPTH_WRITE,
+        primitive: { topology: "triangle-list", cullMode: "back" },
+      }),
+      device.createRenderPipelineAsync({
+        label: "pole-shadow",
+        layout: pLayout(frameBindGroupLayout, emptyBindGroupLayout, emptyBindGroupLayout, objectBindGroupLayout),
+        vertex: { module: mod("event-shadow.wgsl"), entryPoint: "vertexMain", buffers: [EVENT_MESH_VERTEX_BUFFERS[0]] },
+        fragment: { module: mod("event-shadow.wgsl"), entryPoint: "fragmentMain", targets: [] },
+        depthStencil: DEPTH_WRITE_SHADOW,
+        primitive: { topology: "triangle-list", cullMode: "back" },
+      }),
+      device.createRenderPipelineAsync({
+        label: "fireworks",
+        layout: pLayout(frameBindGroupLayout),
+        vertex: { module: mod("fireworks.wgsl"), entryPoint: "vertexMain", buffers: FIREWORKS_VERTEX_BUFFERS },
+        fragment: {
+          module: mod("fireworks.wgsl"),
+          entryPoint: "fragmentMain",
+          targets: [{ format: SCENE_FORMAT, blend: ADDITIVE_BLEND }],
+        },
+        depthStencil: DEPTH_TEST_ONLY,
+        primitive: { topology: "triangle-strip" },
+      }),
+    ])
+    this.#flagGBufferPipeline = flagGBuffer
+    this.#flagShadowPipeline = flagShadow
+    this.#poleMeshPipeline = poleMesh
+    this.#poleShadowPipeline = poleShadow
+    this.#fireworksPipeline = fireworks
   }
 
   update(deltaTimeS, ctx, timeInfo, windUniforms) {

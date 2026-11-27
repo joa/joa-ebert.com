@@ -159,7 +159,7 @@
 //   chemtrailWidth:   f32,     // offset  64
 //   turbidity:        f32,     // offset  68
 //   overcast:         f32,     // offset  72
-//   pad:              f32,     // offset  76
+//   forestCoverage:   f32,     // offset  76: share of the mountain flanks under trees
 //   pYz … pEy:        21 × f32,// offset  80: Preetham coefficients, see atmo.js
 //   mountainSteps:    u32,     // offset 164
 //   cloudClumping:    f32,     // offset 168: coverage swing between weather cells

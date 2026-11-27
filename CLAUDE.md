@@ -132,7 +132,7 @@ CPU-side flock simulation. 500 (mobile) / 1000 (desktop) birds. Each frame: sepa
 - **Group 0** — frame uniforms (640 bytes, shared by every pass). Created once, updated every frame via `writeFrameUniforms()`.
 - **Group 1** — per-pass resources (textures, samplers, pass-specific uniforms). Each pass has its own bind group layout defined in `gpu-pipelines.js`.
 - **Group 3** — per-object uniforms (e.g. text model matrix). Groups 1–2 may be empty bind groups to pad to group 3.
-- All pipelines are created once at init in `createAllPipelines()`, from the `PASS_ENTRIES` / pipeline spec tables — a new pass is a table row, not new code. Bind groups live in the renderer's `#bg` map: `#createStaticBindGroups()` runs once, `#createScreenBindGroups()` re-runs on every resize (it references screen-size render targets).
+- All pipelines are created once at init in `createAllPipelines()`, from the `PASS_ENTRIES` / pipeline spec tables — a new pass is a table row, not new code. They compile with `createRenderPipelineAsync` (returned as the `pipelinesReady` promise, awaited in `Renderer.init()` just before the bakes): the synchronous `createRenderPipeline` compiles on the GPU process's main thread and freezes the whole page's compositing for the duration. Never add a synchronous pipeline creation. Bind groups live in the renderer's `#bg` map: `#createStaticBindGroups()` runs once, `#createScreenBindGroups()` re-runs on every resize (it references screen-size render targets).
 
 **Shadow pass:**
 
@@ -146,7 +146,7 @@ CPU-side flock simulation. 500 (mobile) / 1000 (desktop) birds. Each frame: sepa
 
 - Mountain heightmap (1024×1024 RGBA8) and ground heightmap (512×512 RGBA8) are baked once at startup via fullscreen quad draw calls, then CPU-readback via `GPUHeightmap.readback()` (async `mapAsync`).
 - Cloud shadow (256×256 R8) is re-baked every 3 frames into a separate texture.
-- Mountain panorama (4096×768 rgba16float desktop, 1536×384 rgba8unorm low-spec): the heightfield march from `sky-common.inc.wgsl` rendered into a lat-long strip (premultiplied colour + hit mask), re-baked only when sun (~0.1°), camera (0.5 wu), atmosphere, or adaptive `mountainSteps` change (`#mountainPanoBakeNeeded`). The sky pass replaces its per-pixel march with one sample + alpha-sharpened composite.
+- Mountain panorama (8192×384 rgba16float desktop, 3072×192 rgba8unorm low-spec; spans dir.y ∈ [`PANO_Y_MIN`, `PANO_Y_MAX`] only): the heightfield march from `sky-common.inc.wgsl` rendered into a lat-long strip (premultiplied colour + hit mask), re-baked only when sun (~0.1°), camera (0.5 wu), atmosphere, or adaptive `mountainSteps` change (`#mountainPanoBakeNeeded`). The sky pass replaces its per-pixel march with one sample + alpha-sharpened composite.
 - CPU-side `computeSunVisibility()` (16-step ray march) and `computeCloudLightOcclusion()` (cloud density march) use the readback data. Both are throttled to run every 4 frames.
 
 **Per-frame update order in `#render()`:**

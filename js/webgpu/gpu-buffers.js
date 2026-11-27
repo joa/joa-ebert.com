@@ -12,7 +12,7 @@
 import { BIRD_COUNT } from "../shared/boids-system.js"
 import { FLOWER_COUNT, FLOWER_STRIDE } from "../shared/flower-field.js"
 import { smoothstep } from "../shared/math-utils.js"
-import { loadGLB, loadGLBMerged } from "../shared/glb-loader.js"
+import { loadGLB } from "../shared/glb-loader.js"
 import S from "../shared/settings.js"
 
 // Constants (mirrored from WebGL renderer)
@@ -67,20 +67,6 @@ export { BIRD_COUNT }
 // Grass Buffers
 // #############
 
-// [height, baseWidth, rotation] stride 12 — static per-blade attribs
-function buildBladeAttribs(count) {
-  const attribs = new Float32Array(count * 3)
-  for (let i = 0; i < count; i++) {
-    attribs[i * 3] =
-      Math.random() > 0.95
-        ? BLADE_HEIGHT * 0.75 + (Math.random() + Math.random()) * 0.5 * BLADE_HEIGHT * 1.5
-        : BLADE_HEIGHT * 0.75 + (Math.random() - 0.5) * BLADE_HEIGHT * 0.25 + Math.random() * BLADE_HEIGHT * 0.5
-    attribs[i * 3 + 1] = BLADE_WIDTH * 0.75 + (Math.random() - 0.5) * BLADE_WIDTH * 0.25
-    attribs[i * 3 + 2] = Math.random() * Math.PI * 2
-  }
-  return attribs
-}
-
 // One instanced grass field: a ring of gridSize² tiles around the camera, each
 // holding bladesPerTile contiguous instances. `seed` decorrelates the two fields'
 // blade placement in the voronoi worker — it is a hash input, not an index.
@@ -98,12 +84,11 @@ function buildGrassLayer(gpu, { seed, gridSize, bladesPerTile, distant = false }
     distant,
     // Interleaved dynamic: [posX,posY,posZ, groundY,roll,lean] stride 24 — updated per tile scroll
     dynamic: gpu.createBuffer(bladeCount * 6 * 4, V | CD),
-    // Interleaved static attribs: [height, baseWidth, rotation] stride 12 — set once at init
-    attribs: gpu.createBuffer(buildBladeAttribs(bladeCount), V),
+    // Interleaved static attribs: [height, baseWidth, rotation] stride 12 — filled once by the
+    // grass worker (GrassTileWorker.dispatchBladeAttribs); zero-height blades draw nothing until then
+    attribs: gpu.createBuffer(bladeCount * 3 * 4, V | CD),
     // Per-blade noise: [tuftDist, tuftSeed, noiseX, noiseY, noiseZ] stride 20
     noise: gpu.createBuffer(bladeCount * 5 * 4, V | CD),
-    dynamicCPU: new Float32Array(bladeCount * 6),
-    noiseCPU: new Float32Array(bladeCount * 5),
     tileCoords: new Int32Array(gridSize * gridSize * 2).fill(TILE_UNSET),
   }
 }
@@ -365,22 +350,21 @@ export async function initTextBuffers(gpu) {
 // Bike Buffers
 // ##################
 
-const BIKE_URL = "/assets/roadbike.glb"
-
-function isSceneProp(nodeName) {
-  return nodeName.startsWith("alights") || nodeName === "Plane" || nodeName === "Circle.007"
-}
-
-function bikeLightEmission(nodeName) {
-  return nodeName === "front" || nodeName === "back" ? 1.0 : 0.0
+// The merge runs in worker/bike-mesh.js; resolves to null when the GLB holds no mesh.
+function loadBikeMesh() {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("../worker/bike-mesh.js", import.meta.url), { type: "module" })
+    const settle = (settler, value) => {
+      worker.terminate()
+      settler(value)
+    }
+    worker.onmessage = ({ data }) => (data.error ? settle(reject, new Error(data.error)) : settle(resolve, data.bike))
+    worker.onerror = event => settle(reject, new Error(event.message))
+  })
 }
 
 export async function initBikeBuffers(gpu) {
-  const bike = await loadGLBMerged(BIKE_URL, {
-    skipNode: isSceneProp,
-    mirrorHalvesAcrossX: false,
-    emissiveNode: bikeLightEmission,
-  })
+  const bike = await loadBikeMesh()
   if (!bike) return null
   const V = GPUBufferUsage.VERTEX
   const positions = gpu.createBuffer(bike.positions, V)
@@ -640,12 +624,19 @@ export function createCloudShadowTexture(gpu) {
 // rgb = premultiplied mountain colour, a = hit mask. HDR mountain colour can
 // pass 1.0 at golden hour, so desktop keeps a float format; low-spec's whole
 // scene is rgba8unorm anyway.
+//
+// The strip is wide and short: it covers 360° of azimuth but only the
+// [PANO_Y_MIN, PANO_Y_MAX] sliver of elevation (sky-common.inc.wgsl). Azimuth
+// is the axis that needs the texels: the header is several times wider than
+// tall and its 90° FOV is vertical, so toward the left and right edges the
+// perspective stretches the horizon 4–8× sideways. Trunks and crown edges
+// there smear into horizontal combs when the strip is too narrow.
 
 export const MOUNTAIN_PANO_FORMAT = S.lowSpec ? "rgba8unorm" : "rgba16float"
 
 export function createMountainPano(gpu) {
-  const width = S.lowSpec ? 1536 : 4096
-  const height = S.lowSpec ? 384 : 768
+  const width = S.lowSpec ? 3072 : 8192
+  const height = S.lowSpec ? 192 : 384
   return gpu.createRenderTarget(width, height, MOUNTAIN_PANO_FORMAT)
 }
 

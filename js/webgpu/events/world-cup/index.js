@@ -81,27 +81,31 @@ export default class WorldCupModule extends EventModule {
       { arrayStride: 12, attributes: [{ shaderLocation: 1, offset: 0, format: "float32x3" }] },
     ]
 
-    this.#meshPipeline = device.createRenderPipeline({
-      label: "soccer-ball-gbuffer",
-      layout: pLayout(frameBindGroupLayout, meshPassLayout, emptyBindGroupLayout, objectBindGroupLayout),
-      vertex: { module: mod("event-mesh.wgsl"), entryPoint: "vertexMain", buffers: MESH_VERTEX_BUFFERS },
-      fragment: { module: mod("event-mesh.wgsl"), entryPoint: "fragmentMain", targets: MRT_TARGETS },
-      depthStencil: DEPTH_WRITE,
-      primitive: { topology: "triangle-list", cullMode: "back" },
-    })
-
-    this.#shadowPipeline = device.createRenderPipeline({
-      label: "soccer-ball-shadow",
-      layout: pLayout(frameBindGroupLayout, emptyBindGroupLayout, emptyBindGroupLayout, objectBindGroupLayout),
-      vertex: {
-        module: mod("event-shadow.wgsl"),
-        entryPoint: "vertexMain",
-        buffers: [MESH_VERTEX_BUFFERS[0]],
-      },
-      fragment: { module: mod("event-shadow.wgsl"), entryPoint: "fragmentMain", targets: [] },
-      depthStencil: DEPTH_WRITE_SHADOW,
-      primitive: { topology: "triangle-list", cullMode: "back" },
-    })
+    // Compiled in parallel off the GPU process's main thread (see createAllPipelines).
+    const [meshPipeline, shadowPipeline] = await Promise.all([
+      device.createRenderPipelineAsync({
+        label: "soccer-ball-gbuffer",
+        layout: pLayout(frameBindGroupLayout, meshPassLayout, emptyBindGroupLayout, objectBindGroupLayout),
+        vertex: { module: mod("event-mesh.wgsl"), entryPoint: "vertexMain", buffers: MESH_VERTEX_BUFFERS },
+        fragment: { module: mod("event-mesh.wgsl"), entryPoint: "fragmentMain", targets: MRT_TARGETS },
+        depthStencil: DEPTH_WRITE,
+        primitive: { topology: "triangle-list", cullMode: "back" },
+      }),
+      device.createRenderPipelineAsync({
+        label: "soccer-ball-shadow",
+        layout: pLayout(frameBindGroupLayout, emptyBindGroupLayout, emptyBindGroupLayout, objectBindGroupLayout),
+        vertex: {
+          module: mod("event-shadow.wgsl"),
+          entryPoint: "vertexMain",
+          buffers: [MESH_VERTEX_BUFFERS[0]],
+        },
+        fragment: { module: mod("event-shadow.wgsl"), entryPoint: "fragmentMain", targets: [] },
+        depthStencil: DEPTH_WRITE_SHADOW,
+        primitive: { topology: "triangle-list", cullMode: "back" },
+      }),
+    ])
+    this.#meshPipeline = meshPipeline
+    this.#shadowPipeline = shadowPipeline
 
     // Write initial model matrix
     gpu.queue.writeBuffer(this.#objectBuffer, 0, this.#ballSystem.buildModelMatrix())

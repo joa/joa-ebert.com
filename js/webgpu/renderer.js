@@ -247,6 +247,7 @@ export class Renderer {
   #panoTurbidity = Number.NaN
   #panoOvercast = Number.NaN
   #panoSteps = 0
+  #panoForestCoverage = Number.NaN
   #panoCooldown = 0
   #cloudShadowThisFrame = false
   #cloudSunOcclusion = 1.0
@@ -258,7 +259,7 @@ export class Renderer {
   #tileBaseZ = Number.NaN
   #grassTileWorker = new GrassTileWorker()
   #flowerField = null
-  #mountainHeightmap = new GPUHeightmap(S.lowSpec ? 1024 : 2048, 20000)
+  #mountainHeightmap = new GPUHeightmap(S.lowSpec ? 1024 : 2048, 20000, { heightLowByte: true })
   #groundHeightmap = new GPUHeightmap(512, 80)
   #noiseData = null
 
@@ -381,8 +382,9 @@ export class Renderer {
       resizeTimer = setTimeout(() => this.#resize(), 150)
     }).observe(this.canvas)
 
-    const { pipelines, layouts } = createAllPipelines(gpu.device, gpu.presentationFormat)
-    this.#pipelines = pipelines
+    // Pipelines compile in the background while the rest of init builds
+    // buffers, textures and bind groups; they are awaited right before the bakes.
+    const { pipelinesReady, layouts } = createAllPipelines(gpu.device, gpu.presentationFormat)
     this.#layouts = layouts
 
     this.#fullscreenQuad = initFullscreenQuad(gpu)
@@ -399,11 +401,15 @@ export class Renderer {
     this.#tex.groundHeightmap = withView(createGroundHeightmap(gpu))
 
     this.#geo.grass = initGrassBuffers(gpu)
+    this.#grassTileWorker.dispatchBladeAttribs(this.#geo.grass)
     this.#geo.flower = initFlowerBuffers(gpu)
     this.#geo.ground = initGroundBuffers(gpu)
     this.#geo.bird = initBirdBuffers(gpu)
 
     this.#createStaticBindGroups()
+
+    const pipelines = await pipelinesReady
+    this.#pipelines = pipelines
 
     // One-time heightmap bakes + CPU readback (async — samples available after await)
     bakeOnce(gpu.device, pipelines.mountainBake, this.#tex.mountainHeightmap.texture, this.#fullscreenQuad, this.#bg.empty) // prettier-ignore
@@ -1064,6 +1070,7 @@ export class Renderer {
     f[16] = timeInfo.chemtrailWidth
     f[17] = timeInfo.turbidity + rain * 0.5
     f[18] = timeInfo.overcast + rain * 0.5
+    f[19] = timeInfo.forestCoverage
     // Preetham coefficients at float offset 20 (byte 80)
     preethamPrecomputeInto(f, 20, f[17], ctx.sunDirection ? ctx.sunDirection[1] : 0.5)
     // mountainSteps at byte 164 (float offset 41, after the 21 Preetham floats)
@@ -1314,7 +1321,7 @@ export class Renderer {
   // Render passes
   // #############
 
-  // The mountain panorama re-bakes only when an input that shows at 500+ wu
+  // The mountain panorama re-bakes only when an input that shows at 300+ wu
   // actually changed: ~0.1° of sun travel (twice a minute at real-time speed),
   // half a world unit of camera motion, an atmosphere shift, or a coarser/finer
   // adaptive march. Scrubbing time re-bakes continuously, throttled to every
@@ -1339,7 +1346,8 @@ export class Renderer {
       movedSq < 0.25 &&
       Math.abs(turbidity - this.#panoTurbidity) < 0.01 &&
       Math.abs(overcast - this.#panoOvercast) < 0.01 &&
-      Math.abs(steps - this.#panoSteps) < 8
+      Math.abs(steps - this.#panoSteps) < 8 &&
+      Math.abs(timeInfo.forestCoverage - this.#panoForestCoverage) < 0.01
     if (unchanged) return false
     s[0] = sun[0]
     s[1] = sun[1]
@@ -1350,6 +1358,7 @@ export class Renderer {
     this.#panoTurbidity = turbidity
     this.#panoOvercast = overcast
     this.#panoSteps = steps
+    this.#panoForestCoverage = timeInfo.forestCoverage
     this.#panoCooldown = 2
     return true
   }

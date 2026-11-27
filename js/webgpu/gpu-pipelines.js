@@ -262,10 +262,13 @@ export function createAllPipelines(device, presentationFormat) {
     return modules.get(name)
   }
 
-  const pipelines = {}
-  for (const [name, spec] of Object.entries(specs)) {
+  // createRenderPipelineAsync compiles on the GPU process's worker threads, all
+  // pipelines in parallel. The synchronous variant compiles on that process's
+  // main thread — the one that also composites the page — so a cold shader
+  // cache froze every frame of the site for the whole ~1.5 s compile.
+  const compiled = Object.entries(specs).map(async ([name, spec]) => {
     const module = shaderModule(spec.shader)
-    pipelines[name] = device.createRenderPipeline({
+    const pipeline = await device.createRenderPipelineAsync({
       label: name,
       layout: device.createPipelineLayout({ bindGroupLayouts: spec.groups.map(group => layouts[group]) }),
       vertex: { module, entryPoint: "vertexMain", buffers: spec.vb ?? [] },
@@ -273,9 +276,10 @@ export function createAllPipelines(device, presentationFormat) {
       depthStencil: spec.depth,
       primitive: primitiveState(spec.topology),
     })
-  }
+    return [name, pipeline]
+  })
 
-  return { pipelines, layouts }
+  return { pipelinesReady: Promise.all(compiled).then(Object.fromEntries), layouts }
 }
 
 // Bind groups

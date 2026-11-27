@@ -7,7 +7,7 @@
 
 import { smoothstep } from "../shared/math-utils.js"
 import { BIRD_COUNT } from "../shared/boids-system.js"
-import { TILE_SIZE } from "./gpu-buffers.js"
+import { BLADE_HEIGHT, BLADE_WIDTH, TILE_SIZE } from "./gpu-buffers.js"
 
 // Grass Tile Worker
 // #################
@@ -15,18 +15,38 @@ import { TILE_SIZE } from "./gpu-buffers.js"
 // Dispatches per-tile blade computation to a web worker so the main thread is
 // never blocked by voronoi/noise math. tileCoords are marked immediately on
 // dispatch so the same tile isn't re-queued; the computed slices arrive async
-// and are flushed to the GPU each frame via flush().
+// and are flushed to the GPU each frame via flush(). The static per-blade
+// attributes of each layer are generated the same way, once.
 
 export class GrassTileWorker {
   #workers = []
-  #pending = []
+  #pendingTiles = []
+  #pendingAttribs = []
   #index = 0
 
   constructor() {
     this.#workers = Array.from({ length: 4 }, () => {
       const w = new Worker(new URL("../worker/voronoi.js", import.meta.url), { type: "module" })
-      w.onmessage = ({ data }) => this.#pending.push(data)
+      w.onmessage = ({ data }) => (data.attribs ? this.#pendingAttribs : this.#pendingTiles).push(data)
       return w
+    })
+  }
+
+  #nextWorker() {
+    const worker = this.#workers[this.#index++]
+    if (this.#index === this.#workers.length) this.#index = 0
+    return worker
+  }
+
+  dispatchBladeAttribs(grass) {
+    grass.layers.forEach((layer, index) => {
+      this.#nextWorker().postMessage({
+        type: "attribs",
+        index,
+        bladeCount: layer.bladeCount,
+        bladeHeight: BLADE_HEIGHT,
+        bladeWidth: BLADE_WIDTH,
+      })
     })
   }
 
@@ -52,7 +72,7 @@ export class GrassTileWorker {
         if (tileCoords[slot * 2] === tx && tileCoords[slot * 2 + 1] === tz) continue
         tileCoords[slot * 2] = tx
         tileCoords[slot * 2 + 1] = tz
-        this.#workers[this.#index++].postMessage({
+        this.#nextWorker().postMessage({
           type: "compute",
           tx,
           tz,
@@ -61,7 +81,6 @@ export class GrassTileWorker {
           index,
           seed,
         })
-        if (this.#index === this.#workers.length) this.#index = 0
       }
     }
   }
@@ -71,29 +90,19 @@ export class GrassTileWorker {
     grass.layers.forEach((layer, index) => this.#dispatchLayer(layer, index, camX, camZ))
   }
 
-  // Computed tiles land in the CPU mirrors, then one writeBuffer per stream
-  // covers the dirty span — tiles arriving together are usually contiguous.
+  // Each computed tile uploads straight into its own slice. Tiles that arrive
+  // together are rarely adjacent slots (a new column of the ring is strided
+  // across the whole buffer, and startup results interleave four workers), so
+  // one write spanning them would re-upload tens of megabytes per frame.
   flush(queue, grass) {
-    if (!this.#pending.length) return
-    const spans = grass.layers.map(() => ({ dynMin: Infinity, dynMax: -Infinity, noiseMin: Infinity, noiseMax: -Infinity })) // prettier-ignore
-    for (const { bladeStart, index, dynArr, noiseArr } of this.#pending) {
+    for (const { index, attribs } of this.#pendingAttribs) queue.writeBuffer(grass.layers[index].attribs, 0, attribs)
+    this.#pendingAttribs.length = 0
+    for (const { bladeStart, index, dynArr, noiseArr } of this.#pendingTiles) {
       const layer = grass.layers[index]
-      const span = spans[index]
-      layer.dynamicCPU.set(dynArr, bladeStart * 6)
-      layer.noiseCPU.set(noiseArr, bladeStart * 5)
-      span.dynMin = Math.min(span.dynMin, bladeStart * 24)
-      span.dynMax = Math.max(span.dynMax, bladeStart * 24 + dynArr.byteLength)
-      span.noiseMin = Math.min(span.noiseMin, bladeStart * 20)
-      span.noiseMax = Math.max(span.noiseMax, bladeStart * 20 + noiseArr.byteLength)
+      queue.writeBuffer(layer.dynamic, bladeStart * 24, dynArr)
+      queue.writeBuffer(layer.noise, bladeStart * 20, noiseArr)
     }
-    this.#pending.length = 0
-    for (let i = 0; i < grass.layers.length; i++) {
-      const layer = grass.layers[i]
-      const { dynMin, dynMax, noiseMin, noiseMax } = spans[i]
-      if (dynMin >= dynMax) continue
-      queue.writeBuffer(layer.dynamic, dynMin, layer.dynamicCPU.buffer, dynMin, dynMax - dynMin)
-      queue.writeBuffer(layer.noise, noiseMin, layer.noiseCPU.buffer, noiseMin, noiseMax - noiseMin)
-    }
+    this.#pendingTiles.length = 0
   }
 }
 
@@ -230,12 +239,21 @@ export async function readbackTexture(device, texture, width, height) {
 export class GPUHeightmap {
   #size
   #wuSize
+  #lowByteScale
   #data = null
   texture = null
 
-  constructor(size, wuSize) {
+  // heightLowByte: the bake stores extra height precision in alpha (R + A / 255).
+  constructor(size, wuSize, { heightLowByte = false } = {}) {
     this.#size = size
     this.#wuSize = wuSize
+    this.#lowByteScale = heightLowByte ? 1 / 0xff : 0
+  }
+
+  #heightAt(texel) {
+    const data = this.#data
+    const i = texel << 2
+    return (data[i] + data[i + 3] * this.#lowByteScale) / 0xff
   }
 
   get ready() {
@@ -264,11 +282,10 @@ export class GPUHeightmap {
     const iz1 = Math.min(size - 1, iz0 + 1)
     const fx = px - ix0
     const fz = pz - iz0
-    const data = this.#data
-    const h00 = data[(iz0 * size + ix0) << 2] / 0xff
-    const h10 = data[(iz0 * size + ix1) << 2] / 0xff
-    const h01 = data[(iz1 * size + ix0) << 2] / 0xff
-    const h11 = data[(iz1 * size + ix1) << 2] / 0xff
+    const h00 = this.#heightAt(iz0 * size + ix0)
+    const h10 = this.#heightAt(iz0 * size + ix1)
+    const h01 = this.#heightAt(iz1 * size + ix0)
+    const h11 = this.#heightAt(iz1 * size + ix1)
     return (h00 * (1 - fx) * (1 - fz) + h10 * fx * (1 - fz) + h01 * (1 - fx) * fz + h11 * fx * fz) * scale
   }
 }

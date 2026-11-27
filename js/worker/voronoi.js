@@ -4,7 +4,8 @@
 // Web worker for async grass tile blade computation. Receives heightmap data once
 // via a "heightmap" message, then computes blade positions and Voronoi noise for
 // individual tiles on demand. Results are transferred (zero-copy) back to the main
-// thread as per-tile Float32Array slices.
+// thread as per-tile Float32Array slices. An "attribs" message generates a whole
+// layer's static per-blade attributes.
 
 import { voronoiCell } from "../shared/voronoi.js"
 
@@ -92,7 +93,26 @@ function computeTileBlades(tx, tz, bladeCount, seed) {
   return { dynArr, noiseArr }
 }
 
+// [height, baseWidth, rotation] per blade. One blade in twenty grows tall.
+function computeBladeAttribs(bladeCount, bladeHeight, bladeWidth) {
+  const attribs = new Float32Array(bladeCount * 3)
+  for (let i = 0; i < bladeCount; i++) {
+    attribs[i * 3] =
+      Math.random() > 0.95
+        ? bladeHeight * 0.75 + (Math.random() + Math.random()) * 0.5 * bladeHeight * 1.5
+        : bladeHeight * 0.75 + (Math.random() - 0.5) * bladeHeight * 0.25 + Math.random() * bladeHeight * 0.5
+    attribs[i * 3 + 1] = bladeWidth * 0.75 + (Math.random() - 0.5) * bladeWidth * 0.25
+    attribs[i * 3 + 2] = Math.random() * Math.PI * 2
+  }
+  return attribs
+}
+
 self.onmessage = ({ data }) => {
+  if (data.type === "attribs") {
+    const attribs = computeBladeAttribs(data.bladeCount, data.bladeHeight, data.bladeWidth)
+    self.postMessage({ index: data.index, attribs }, [attribs.buffer])
+    return
+  }
   if (data.type === "heightmap") {
     hmData = data.data
     hmSize = data.size

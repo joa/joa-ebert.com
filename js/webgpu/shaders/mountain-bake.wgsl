@@ -2,7 +2,10 @@
 // #######################
 //
 // One-time GPU bake for mountain heightmap.
-// Outputs: R = height/420, G = normal.x packed [0,1], B = normal.z packed [0,1], A = 1.
+// Outputs: R = height/420 (high byte), G = normal.x packed [0,1], B = normal.z packed [0,1],
+// A = height low byte. Splitting height over two 8-bit channels gives ~0.007 wu steps
+// instead of 1.65 wu, which would terrace the gentle foothill silhouettes; both
+// channels filter linearly, so R + A / 255 stays exact under bilinear sampling.
 //
 // Gradient noise (Perlin-style, quintic C2) with two-level domain warping and an 8-octave
 // ridged multifractal produces sharp ridgelines and eroded valley detail.
@@ -86,7 +89,14 @@ fn mountainHeight(p: vec2f) -> f32 {
 
   let dist = length(p);
   let heightScale = mix(0.0, 1.0, smoothstep(500.0, 4000.0, dist));
-  return pow(max(0.0, h - 0.18), 1.65) * 420.0 * heightScale;
+  let ridges = pow(max(0.0, h - 0.18), 1.65) * 420.0 * heightScale;
+
+  // Rolling foothills: smooth (unridged) warped FBM whose relief grows with
+  // distance, so the land swells out of the flat field into the range instead
+  // of the ridges standing on a plain. Zero inside the march start (300 wu).
+  let hills = warpFbm(q1 * 2.6 + vec2f(4.1, 8.6)) + 0.5 * warpFbm(q1 * 7.0 + vec2f(2.3, 6.1));
+  let hillRelief = pow(smoothstep(320.0, 3000.0, dist), 1.3) * 110.0;
+  return ridges + hills * hillRelief;
 }
 
 @fragment
@@ -103,5 +113,6 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   let n = normalize(vec3f(hL - hR, 2.0 * EPS, hD - hU));
 
   let nPacked = n * 0.5 + 0.5;
-  return vec4f(h / 420.0, nPacked.x, nPacked.z, 1.0);
+  let heightBytes = clamp(h / 420.0, 0.0, 0.99999) * 255.0;
+  return vec4f(floor(heightBytes) / 255.0, nPacked.x, nPacked.z, fract(heightBytes));
 }
