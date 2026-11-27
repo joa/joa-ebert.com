@@ -67,6 +67,21 @@ try {
   const page = await browser.newPage()
   page.on("pageerror", e => console.error("[shot] page error:", e.message))
   await page.setViewport({ width, height, deviceScaleFactor: 1 })
+  // Optional season: SHOT_DATE=2026-06-21 shifts the page clock to that day (sun path, moon phase).
+  if (process.env.SHOT_DATE) {
+    await page.evaluateOnNewDocument(isoDate => {
+      const offsetMs = new Date(`${isoDate}T00:00:00`).getTime() -new Date().setHours(0, 0, 0, 0)
+      const RealDate = Date
+      globalThis.Date = class extends RealDate {
+        constructor(...args) {
+          super(...(args.length ? args : [RealDate.now() + offsetMs]))
+        }
+        static now() {
+          return RealDate.now() + offsetMs
+        }
+      }
+    }, process.env.SHOT_DATE)
+  }
   // DBG=N forwards the renderer's ?dbg= G-buffer visualisation modes.
   const dbg = process.env.DBG ? `&dbg=${process.env.DBG}` : ""
   await page.goto(`${harnessURL}?mode=full&capture${dbg}`, { waitUntil: "load" })

@@ -573,6 +573,21 @@ const KEYFRAMES = [
   { ...HOUR_00, hour: 24 },
 ]
 
+// Keyframes are keyed by clock hour and tuned for summer, but the sun follows the
+// real date — on a November afternoon it sets by 16:30 while the keyframe ambient
+// is still near noon level, so lit grass glowed against a dusk sky. The skylight
+// a meadow receives is set by solar elevation, so the keyframe ambient is capped
+// by it: the moonlit night floor below nautical twilight, full sky well above the
+// horizon. Summer daytime keyframes sit below the cap; only twilight hours dim.
+const SKYLIGHT_NIGHT_AMBIENT = 0.16
+const SKYLIGHT_NIGHT_ELEVATION_DEG = -12
+const SKYLIGHT_FULL_ELEVATION_DEG = 30
+
+function skylightAmbientCeiling(elevationDeg) {
+  const t = (elevationDeg - SKYLIGHT_NIGHT_ELEVATION_DEG) / (SKYLIGHT_FULL_ELEVATION_DEG - SKYLIGHT_NIGHT_ELEVATION_DEG)
+  return lerp(SKYLIGHT_NIGHT_AMBIENT, 1, smoothstep(t))
+}
+
 function currentHour() {
   const d = new Date()
   return d.getHours() + d.getMinutes() / 60.0 + d.getSeconds() / 3600.0
@@ -833,6 +848,7 @@ export class TimeSystem {
     result.sunPosition = sunPosition
     result.moonPosition = moonPosition
     result.sunAboveHorizon = sunPosition.y > 0
+    result.ambientIntensity = Math.min(result.ambientIntensity, skylightAmbientCeiling(elevationDeg))
     result.hasStars = period === PERIOD_NIGHT
     result.hasGodRays = period === PERIOD_GOLDEN || period === PERIOD_DAY
 
