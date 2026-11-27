@@ -843,13 +843,24 @@ fn foliageNormal(normal: vec3f, pos: vec3f) -> vec3f {
 //   The default camera faces south, into the sun, so this is the term that
 //   keeps the groves from standing as black cutouts for most of the day;
 // - the sky lights a crown from above and the sunlit meadow from below.
+const SHADED_AIR_LIGHT: f32 = 0.5;   // radiance of sunless haze, as a share of the light overhead
 const FOLIAGE_WRAP: f32 = 0.4;
 const LEAF_TRANSMISSION: vec3f = vec3f(0.85, 1.0, 0.2);
 const CROWN_TRANSLUCENCY: f32 = 0.35;
 
-fn foliageRadiance(albedo: vec3f, normal: vec3f, leafy: f32, rd: vec3f, sunDir: vec3f) -> vec3f {
+// Share of the direct sun that clears the ranges ringing the field. From down
+// here their ridges stand up to ~0.1 high, so a lower sun is behind rock in
+// most directions, and the lowland — with the air above it — lies in shadow.
+fn sunOverRange(sunDir: vec3f) -> f32 {
+  return smoothstep(0.02, 0.12, sunDir.y);
+}
+
+// sunReach: 0 where the terrain under the foliage turns away from the sun. Wrap
+// and transmission describe light passing through a crown; a hillside is not
+// translucent, so without this a slope lit only on its far side glowed.
+fn foliageRadiance(albedo: vec3f, normal: vec3f, leafy: f32, sunReach: f32, rd: vec3f, sunDir: vec3f) -> vec3f {
   let toSun = normalize(sunDir);
-  let sunStrength = 1.0 - exp(-4.0 * max(sunDir.y, 0.0));
+  let sunStrength = (1.0 - exp(-4.0 * max(sunDir.y, 0.0))) * sunOverRange(sunDir) * sunReach;
   let sunCol = mix(sky.horizonColor * 1.5, vec3f(1.02, 1.0, 0.97), smoothstep(0.0, 0.45, sunDir.y)) * sunStrength;
   let facing = dot(normal, toSun);
   let wrapped = clamp((facing + FOLIAGE_WRAP) / (1.0 + FOLIAGE_WRAP), 0.0, 1.0);
@@ -932,6 +943,7 @@ fn renderMountains(ro: vec3f, rd: vec3f, sunDir: vec3f) -> vec4f {
 
   // Trees and the lowland meadow are foliage; the rest of the range is rock.
   let pos = ro + rd * t;
+  let groundNormal = mtnNormal(sampleMtn(pos.xz));
   var normal: vec3f;
   var rockCol = vec3f(0.0);
   var foliage: vec4f;                // albedo (rgb) and its share of the pixel (a)
@@ -943,7 +955,7 @@ fn renderMountains(ro: vec3f, rd: vec3f, sunDir: vec3f) -> vec4f {
     foliageFacing = normal;
     leafy = tree.leafy;
   } else {
-    normal = mtnNormal(sampleMtn(pos.xz));
+    normal = groundNormal;
     rockCol = mtnMaterial(pos, normal);
     foliage = meadowCover(pos, normal);
     // Grass seen from afar shows the sides of its blades, not the ground plane.
@@ -959,7 +971,8 @@ fn renderMountains(ro: vec3f, rd: vec3f, sunDir: vec3f) -> vec4f {
   let ambient = skyAmbient + groundBounce;
 
   let rockLit = rockCol * (diffuse * sunUp + ambient);
-  var col = mix(rockLit, foliageRadiance(foliage.rgb, foliageFacing, leafy, rd, sunDir), foliage.a);
+  let sunReach = smoothstep(-0.05, 0.12, dot(groundNormal, normalize(sunDir)));
+  var col = mix(rockLit, foliageRadiance(foliage.rgb, foliageFacing, leafy, sunReach, rd, sunDir), foliage.a);
 
   // Night: moon lighting
   if (sunDir.y < 0.1) {
@@ -978,8 +991,23 @@ fn renderMountains(ro: vec3f, rd: vec3f, sunDir: vec3f) -> vec4f {
   // the rows behind them instead of standing pasted in front.
   let lowAirDensity = 0.0006 * exp(-max(pos.y, 0.0) / 80.0);
   let haze = exp(-t * 0.00045 - max(t - 0.5 * T_NEAR, 0.0) * lowAirDensity);
-  let hazeDir = normalize(vec3f(rd.x, 0.08, rd.z));
-  col = mix(atmosphere(hazeDir), col, haze);
+  // The haze takes the horizon's colour, but never the glow around the sun: a
+  // range with the sun behind it shows its shaded side through air its own
+  // ridges shadow, so the lookup turns away from the sun's azimuth and the
+  // range stays a silhouette against the glow instead of joining it.
+  // And it glows at all only while the sun reaches the air in front of the
+  // range. Once the sun is under the ridges that air holds just the dim light
+  // of the sky overhead; tinted with the horizon colour regardless, the range
+  // stood brighter than the sky at dusk.
+  let viewXZ = normalize(rd.xz);
+  let sunXZ = normalize(sunDir.xz + vec2f(1e-5, 0.0));
+  let awayXZ = normalize(viewXZ - sunXZ * max(dot(viewXZ, sunXZ), 0.0) * 1.5 + vec2f(0.0, 1e-5));
+  let hazeDir = normalize(vec3f(awayXZ.x, 0.08, awayXZ.y));
+  // Mostly grey: sunless haze is lit by the whole overcast-or-clear dome, and
+  // the keyframe zenith alone would paint the range a saturated navy.
+  let overheadLuma = dot(sky.zenithColor, vec3f(0.2126, 0.7152, 0.0722));
+  let shadedAir = mix(vec3f(overheadLuma), sky.zenithColor, 0.35) * SHADED_AIR_LIGHT;
+  col = mix(mix(shadedAir, atmosphere(hazeDir), sunOverRange(sunDir)), col, haze);
 
   return vec4f(col * vec3f(0.9, 0.9, 1.0), 1.0);
 }
