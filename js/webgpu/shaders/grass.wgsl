@@ -35,6 +35,7 @@ struct GrassUniforms {
   grassWidthFactor: f32,
   alphaThreshold: f32,
   dewAmount: f32,
+  dormancy: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
@@ -226,7 +227,9 @@ fn fragmentMain(input: FragmentInput) -> GBufferOutput {
   let tDist = input.tuft.x;
   let cellSeed = input.tuft.y;
 
-  let isDry = smoothstep(0.80, 0.93, cellSeed);
+  // Dormant (winter) swards carry far more dead, straw-coloured clumps.
+  let dormancy = grass.dormancy;
+  let isDry = smoothstep(mix(0.80, 0.62, dormancy), mix(0.93, 0.82, dormancy), cellSeed);
   let isDark = smoothstep(0.10, 0.25, cellSeed) * (1.0 - isDry);
   let isLush = smoothstep(0.40, 0.58, cellSeed) * (1.0 - isDry) * (1.0 - isDark);
 
@@ -236,6 +239,11 @@ fn fragmentMain(input: FragmentInput) -> GBufferOutput {
   var baseCol = vec3f(60.0 / 255.0, 101.0 / 255.0, 49.0 / 255.0);
   var midCol = vec3f(74.0 / 255.0, 119.0 / 255.0, 56.0 / 255.0);
   var tipCol = vec3f(116.0 / 255.0, 175.0 / 255.0, 84.0 / 255.0);
+  // Winter grass stops growing and dulls to a dark olive: less chlorophyll
+  // (green drops toward red), and the pale fresh tips are the first to go.
+  baseCol = mix(baseCol, vec3f(50.0 / 255.0, 72.0 / 255.0, 42.0 / 255.0), dormancy);
+  midCol = mix(midCol, vec3f(68.0 / 255.0, 88.0 / 255.0, 50.0 / 255.0), dormancy);
+  tipCol = mix(tipCol, vec3f(108.0 / 255.0, 118.0 / 255.0, 70.0 / 255.0), dormancy);
 
   // Dry clumps read as muted straw/tan (green pulled down), not bright neon
   // yellow — real dead grass is desaturated, not luminous.
@@ -277,8 +285,8 @@ fn fragmentMain(input: FragmentInput) -> GBufferOutput {
 
   // Senescent tips: roughly the drier half of blades brown off from the tip
   // down, further on the driest. Straw-brown and desaturated, not neon yellow.
-  let tipBrownAmt = smoothstep(0.5, 1.0, bDry);
-  let brownStart = mix(0.9, 0.4, tipBrownAmt);
+  let tipBrownAmt = smoothstep(mix(0.5, 0.15, dormancy), 1.0, bDry);
+  let brownStart = mix(0.9, mix(0.4, 0.3, dormancy), tipBrownAmt);
   let brownTip = smoothstep(brownStart, 1.0, h) * tipBrownAmt;
   grassColor = mix(grassColor, vec3f(0.52, 0.43, 0.21), brownTip * 0.7);
 
@@ -298,10 +306,13 @@ fn fragmentMain(input: FragmentInput) -> GBufferOutput {
 
   grassColor *= 0.98;
 
-  // Morning dew: blueish-white tint concentrated at blade tips
-  let dewTip = smoothstep(0.3, 1.0, h) * grass.dewAmount;
-  let dewColor = vec3f(0.72, 0.82, 0.96);
-  grassColor = mix(grassColor, dewColor, dewTip * 0.48);
+  // Morning dew: blueish-white tint concentrated at blade tips. On a dormant
+  // (winter) morning the dew is hoar frost instead: a whiter, denser rime that
+  // creeps further down the blade.
+  let frost = smoothstep(0.65, 0.95, dormancy);
+  let dewTip = smoothstep(mix(0.3, 0.1, frost), 1.0, h) * grass.dewAmount;
+  let dewColor = mix(vec3f(0.72, 0.82, 0.96), vec3f(0.86, 0.89, 0.93), frost);
+  grassColor = mix(grassColor, dewColor, dewTip * mix(0.48, 0.7, frost));
   grassColor += dewTip * 0.06;
 
   let u = input.texCoord.x;

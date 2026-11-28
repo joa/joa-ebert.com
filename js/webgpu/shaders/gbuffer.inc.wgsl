@@ -88,23 +88,29 @@ fn isSolidSurface(matID: u32) -> bool {
 
 // Surface response constants. `shininess` is the legacy Phong exponent; the
 // lighting pass gates specular off entirely when it lands near zero.
+// `porosity` is how much water soaks in (darkens and saturates the surface);
+// `wetGloss` is how much of a water film it carries when wet (Lagarde, "Water
+// drop 3b – Physically based wet surfaces", 2013).
 struct Material {
   shininess: f32,
   wrapFactor: f32,
   sssStrength: f32,
   specScale: f32,
+  porosity: f32,
+  wetGloss: f32,
 }
 
 fn materialFor(matID: u32, payload: vec2f) -> Material {
   let shininess = payload.x * 256.0;
   switch matID {
-    case MAT_GRASS: { return Material(24.0, 0.0, 0.55, 0.28); }
-    case MAT_GROUND: { return Material(20.0, 0.0, 0.0, 0.09); }
-    case MAT_TEXT: { return Material(shininess, 0.5, 0.5, 0.9); }
-    case MAT_BIKE: { return Material(shininess, 0.1, 0.0, payload.y); }
-    case MAT_FLAG: { return Material(0.0, 0.2, 0.0, 0.0); }
+    // Waxy blades bead water rather than soak it up.
+    case MAT_GRASS: { return Material(24.0, 0.0, 0.55, 0.28, 0.15, 0.22); }
+    case MAT_GROUND: { return Material(20.0, 0.0, 0.0, 0.09, 0.85, 0.8); }
+    case MAT_TEXT: { return Material(shininess, 0.5, 0.5, 0.9, 0.45, 0.8); }
+    case MAT_BIKE: { return Material(shininess, 0.1, 0.0, payload.y, 0.0, 1.0); }
+    case MAT_FLAG: { return Material(0.0, 0.2, 0.0, 0.0, 0.75, 0.15); }
     // Smooth event-mesh surfaces get proportionally more specular.
-    case MAT_EVENT: { return Material(shininess, 0.05, 0.0, payload.x * 0.7); }
-    default: { return Material(0.0, 0.0, 0.0, 0.0); }
+    case MAT_EVENT: { return Material(shininess, 0.05, 0.0, payload.x * 0.7, 0.3, 0.7); }
+    default: { return Material(0.0, 0.0, 0.0, 0.0, 0.0, 0.0); }
   }
 }

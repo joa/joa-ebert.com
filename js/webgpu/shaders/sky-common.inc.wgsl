@@ -54,6 +54,10 @@ struct SkyUniforms {
   mountainSteps: u32,
   cloudClumping: f32,
   cloudClumpScale: f32,
+  cloudBaseLift: f32,
+  leafCover: f32,
+  leafTurn: f32,
+  dormancy: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
@@ -632,6 +636,7 @@ fn intersectTree(o: vec3f, d: vec3f, tMin: f32, tMax: f32, h: vec4f, density: f3
   let tint = lobeHash(h, 31.0);
   let shade = mix(0.75, 1.25, tint.x);
   var shape: TreeShape;
+  var leaves = 1.0;
   if (conifer) {
     // Slim spires of very uneven height: equal firs along a ridge draw a comb.
     let height = fullHeight * mix(0.5, 1.0, tint.z);
@@ -643,7 +648,14 @@ fn intersectTree(o: vec3f, d: vec3f, tMin: f32, tMax: f32, h: vec4f, density: f3
     // crown line would show the bright haze behind them like a colonnade.
     let height = fullHeight * 0.82;
     shape = TreeShape(height, height * mix(0.03, 0.12, h.z), min(height * 0.42, TREE_MAX_RADIUS), false);
-    hit.albedo = mix(vec3f(0.1, 0.22, 0.04), vec3f(0.22, 0.3, 0.05), tint.y) * shade;
+    // Season: each tree leafs out, turns and drops on its own schedule (tint.z
+    // staggers it), turning rust to gold, then leaves a grey-brown twig crown.
+    leaves = smoothstep(tint.z * 0.5, tint.z * 0.5 + 0.5, sky.leafCover);
+    let summerLeaf = mix(vec3f(0.1, 0.22, 0.04), vec3f(0.22, 0.3, 0.05), tint.y);
+    let autumnLeaf = mix(vec3f(0.3, 0.13, 0.04), vec3f(0.36, 0.28, 0.06), tint.y);
+    let turned = clamp(sky.leafTurn * mix(0.35, 1.2, tint.z), 0.0, 1.0);
+    let twigs = vec3f(0.085, 0.07, 0.06);
+    hit.albedo = mix(twigs, mix(summerLeaf, autumnLeaf, turned), leaves) * shade;
   }
   let height = shape.height;
 
@@ -677,7 +689,7 @@ fn intersectTree(o: vec3f, d: vec3f, tMin: f32, tMax: f32, h: vec4f, density: f3
     }
     hit.t = crown.t;
     hit.normal = crown.normal;
-    hit.leafy = 1.0;
+    hit.leafy = leaves; // a bare crown has no leaves to glow through
   }
 
   // Trunk: buried a little so slopes never show its foot floating. Up close it
@@ -790,12 +802,13 @@ fn mtnMaterial(pos: vec3f, normal: vec3f) -> vec3f {
   // Distant vegetation hint at base (seen as subtle green from far away)
   let vegBand = smoothstep(0.04, 0.18, relH) * (1.0 - smoothstep(0.18, 0.33, relH));
   let vegFlat = 1.0 - smoothstep(0.0, 0.42, slope);
-  rock = mix(rock, vec3f(0.14, 0.20, 0.09), vegBand * vegFlat * 0.50);
+  rock = mix(rock, mix(vec3f(0.14, 0.20, 0.09), vec3f(0.17, 0.15, 0.1), sky.dormancy), vegBand * vegFlat * 0.50);
 
   // Snow: height threshold + slope gate (no snow on cliffs)
   let snowUV = fract(vec3f(pos.x * 0.010, pos.z * 0.010, 0.13) / NOISE_WRAP_SCALE);
   let snowNoise = textureSampleLevel(noiseTex, noiseSampler, snowUV, 0.0).r;
-  let snowLine = 110.0 + snowNoise * 60.0;
+  // Winter snow reaches ~50 wu further down the range.
+  let snowLine = 110.0 + snowNoise * 60.0 - sky.dormancy * 50.0;
   let snowFlat = smoothstep(0.50, 0.78, normal.y);
   let snowFactor = smoothstep(snowLine, snowLine + 28.0, pos.y) * snowFlat;
   rock = mix(rock, vec3f(0.92, 0.95, 1.00), snowFactor);
@@ -813,7 +826,9 @@ fn meadowCover(pos: vec3f, normal: vec3f) -> vec4f {
   let patchUV = fract(vec3f(pos.x * 0.004, pos.z * 0.004, 0.53) / NOISE_WRAP_SCALE);
   let patchNoise = textureSampleLevel(noiseTex, noiseSampler, patchUV, 0.0).r;
   let canopyShade = 1.0 - 0.65 * forestDensity(pos.xz, pos.y, normal.y) / WOODS_MAX_DENSITY;
-  let albedo = mix(vec3f(0.13, 0.24, 0.05), vec3f(0.22, 0.3, 0.07), patchNoise) * canopyShade;
+  let summerMeadow = mix(vec3f(0.13, 0.24, 0.05), vec3f(0.22, 0.3, 0.07), patchNoise);
+  let winterMeadow = mix(vec3f(0.12, 0.15, 0.06), vec3f(0.2, 0.19, 0.1), patchNoise);
+  let albedo = mix(summerMeadow, winterMeadow, sky.dormancy) * canopyShade;
   return vec4f(albedo, lowland * gentle);
 }
 

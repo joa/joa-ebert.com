@@ -51,6 +51,7 @@ struct DeferredLightingUniforms {
   cloudLightOcclusion: f32,
   debugMode: f32,
   emissiveIntensity: f32,
+  wetness: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
@@ -262,7 +263,11 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   }
 
   let isSolid = isSolidSurface(matID);
-  var albedo = albedo_raw;
+  // Water filling the pores darkens a surface and deepens its colour (the
+  // power curve saturates as it darkens); see Material.porosity.
+  let wetness = lighting.wetness;
+  let soak = wetness * mat.porosity;
+  var albedo = pow(albedo_raw, vec3f(1.0 + 0.5 * soak)) * mix(1.0, 0.6, soak);
 
   // Grass uses view-dependent fake normal for diffuse
   var diffN = N;
@@ -354,14 +359,29 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   // Specular — physically-based GGX. Roughness derived from the legacy Phong
   // exponent (grass ~0.28, ground ~0.30, text ~0.16); specScale stays the
   // per-material strength control.
+  let waterFilm = wetness * mat.wetGloss;
   if (shininess > 0.5 && specScale > 0.0) {
-    let roughness = clamp(sqrt(2.0 / (shininess + 2.0)), 0.05, 1.0);
+    let dryRoughness = clamp(sqrt(2.0 / (shininess + 2.0)), 0.05, 1.0);
+    let roughness = mix(dryRoughness, 0.08, waterFilm);
     let spec = ggxSpecular(N, V, L, roughness, 0.04);
     let isGrass = matID == MAT_GRASS;
     let ambGate = select(lighting.ambientIntensity, 1.0, isSolid);
     let heightMask = select(1.0, smoothstep(0.2, 0.85, payload.x), isGrass);
     let specColor = select(vec3f(1.0), vec3f(0.88, 0.97, 0.72), isGrass);
-    color += specColor * sunColor * spec * sunLit * ambGate * heightMask * specScale;
+    color += specColor * sunColor * spec * sunLit * ambGate * heightMask * specScale * (1.0 + 2.0 * waterFilm);
+  }
+
+  // Wet sheen. Rain comes with an overcast sky and a hidden sun, so the sun
+  // lobe above barely registers; what makes a wet surface read as wet is the
+  // sky mirrored in its water film. Water's Schlick Fresnel (F0 = 0.02) keeps
+  // it to grazing angles; reflections pointing at the ground see no sky.
+  if (waterFilm > 0.0) {
+    let fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
+    let R = reflect(-V, N);
+    // skyColor is the clear-sky tint; a rain sky is mostly grey cloud base.
+    let rainSky = mix(vec3f(skyLuma), lighting.skyColor, 0.35);
+    let skyInReflection = rainSky * smoothstep(-0.05, 0.3, R.y);
+    color += skyInReflection * fresnel * waterFilm * ambientShadow;
   }
 
   // Grass grazing-angle sky sheen: a cool silvery rim on the blade tips — the

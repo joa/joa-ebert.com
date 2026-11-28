@@ -2,6 +2,7 @@ import S from "./settings.js"
 import { lerp, smoothstep } from "./math-utils.js"
 import { solarElevationAzimuth, solarDirection, dateForLocalHour } from "./solar.js"
 import { Prng } from "./prng.js"
+import { dayOfYear } from "./season.js"
 
 const seed = (d => d.getFullYear() + (d.getMonth() + 1) * 31 + d.getDate())(S.date)
 const rng = new Prng(seed)
@@ -41,6 +42,8 @@ const cloudSteps = S.lowSpec ? 12 : 16
 // beside it, and how wide a cell is. See weatherField() in sky.wgsl.
 const cloudClumping = 0.3
 const cloudClumpScale = 320.0
+// Coverage raise at the cloud base so undersides follow the noise instead of a plane.
+const cloudBaseLift = 0.12
 const cloudShadowSteps = S.lowSpec ? 2 : 3
 const overcast = 0.01
 const forestCoverage = 0.6
@@ -55,6 +58,7 @@ const grassWidthFactor = 1.0
 const flowerSway = 0.6
 const flowerAlpha = 0.77
 const respiratoryRate = 12
+const seasonDay = dayOfYear(S.date)
 const heartRate = 50
 
 const HOUR_00 = {
@@ -718,9 +722,12 @@ export class TimeSystem {
     p.cloudShadowSteps = L(kA.cloudShadowSteps, kB.cloudShadowSteps, cloudShadowSteps)
     p.cloudClumping = L(kA.cloudClumping, kB.cloudClumping, cloudClumping)
     p.cloudClumpScale = L(kA.cloudClumpScale, kB.cloudClumpScale, cloudClumpScale)
+    p.cloudBaseLift = L(kA.cloudBaseLift, kB.cloudBaseLift, cloudBaseLift)
     p.mountainSteps = L(kA.mountainSteps, kB.mountainSteps, 64)
     p.forestCoverage = L(kA.forestCoverage, kB.forestCoverage, forestCoverage)
     p.rain = L(kA.rain, kB.rain, rain)
+    p.seasonDay = L(kA.seasonDay, kB.seasonDay, seasonDay)
+    p.wetness = L(kA.wetness, kB.wetness, 0)
     p.lensFlareIntensity = L(kA.lensFlareIntensity, kB.lensFlareIntensity, 0.26)
     p.grainStrength = L(kA.grainStrength, kB.grainStrength, 0.072)
     p.vignetteStrength = L(kA.vignetteStrength, kB.vignetteStrength, 1.0)

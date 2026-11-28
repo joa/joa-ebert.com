@@ -23,6 +23,7 @@ import {
   invertMatrix4Into,
   normalizeInto,
   smoothstep,
+  smoothstep2,
   lookAtMatrixInto,
   orthographicMatrixWebGPUInto,
   multiplyMM,
@@ -65,6 +66,7 @@ import { UNIFORM_BYTES, BLOOM_MIP_UNIFORM_BYTES } from "./uniform-catalog.js"
 import { GpuProfiler } from "./gpu-profiler.js"
 import { GrassCuller } from "./grass-culler.js"
 import { FlowerField } from "../shared/flower-field.js"
+import { seasonState } from "../shared/season.js"
 import { createAllPipelines, createBindGroup } from "./gpu-pipelines.js"
 import { loadActiveModules } from "./events/event-manager.js"
 import {
@@ -248,6 +250,8 @@ export class Renderer {
   #panoOvercast = Number.NaN
   #panoSteps = 0
   #panoForestCoverage = Number.NaN
+  #panoSeasonDay = Number.NaN
+  #rainWetness = Number.NaN
   #panoCooldown = 0
   #cloudShadowThisFrame = false
   #cloudSunOcclusion = 1.0
@@ -942,6 +946,7 @@ export class Renderer {
     f[0] = timeInfo.grassHeightFactor ?? 1.0
     f[1] = timeInfo.grassWidthFactor ?? 1.0
     f[3] = timeInfo.dewAmount ?? 0.0
+    f[4] = this.#ctx.season.dormancy
     this.#uniforms.grass.write()
   }
 
@@ -950,6 +955,7 @@ export class Renderer {
     f[0] = timeInfo.flowerSway ?? 0.6
     f[1] = timeInfo.flowerAlpha ?? 0.5
     f[2] = timeInfo.grassHeightFactor ?? 1.0
+    f[3] = this.#ctx.season.bloom
     this.#uniforms.flower.write()
   }
 
@@ -982,6 +988,7 @@ export class Renderer {
     f[13] = ctx.cloudLightOcclusion
     f[14] = this.controlsUI?.debugMode ?? this.#debugMode
     f[15] = timeInfo.emissiveIntensity ?? 2.5
+    f[16] = ctx.wetness
     this.#uniforms.deferredLighting.write()
   }
 
@@ -1077,6 +1084,10 @@ export class Renderer {
     dv.setUint32(164, Math.round(timeInfo.mountainSteps ?? 64), true)
     f[42] = timeInfo.cloudClumping
     f[43] = timeInfo.cloudClumpScale
+    f[44] = timeInfo.cloudBaseLift
+    f[45] = ctx.season.leafCover
+    f[46] = ctx.season.leafTurn
+    f[47] = ctx.season.dormancy
     uniforms.write()
   }
 
@@ -1191,7 +1202,8 @@ export class Renderer {
     f[17] = timeInfo.chromaticAberration
     f[18] = timeInfo.cgExposure - rain * 0.25
     f[19] = timeInfo.cgContrast - rain * 0.125
-    f[20] = timeInfo.cgSaturation - rain * 0.4
+    // Dormant vegetation and low winter light read less saturated.
+    f[20] = timeInfo.cgSaturation - rain * 0.4 - this.#ctx.season.dormancy * 0.1
     f[21] = (timeInfo.lensFlareIntensity ?? 0.6) * (ctx.cloudLightOcclusion ?? 1) * (ctx.mountainVisibility ?? 1)
     f[22] = timeInfo.grainStrength
     f[23] = timeInfo.vignetteStrength
@@ -1347,7 +1359,8 @@ export class Renderer {
       Math.abs(turbidity - this.#panoTurbidity) < 0.01 &&
       Math.abs(overcast - this.#panoOvercast) < 0.01 &&
       Math.abs(steps - this.#panoSteps) < 8 &&
-      Math.abs(timeInfo.forestCoverage - this.#panoForestCoverage) < 0.01
+      Math.abs(timeInfo.forestCoverage - this.#panoForestCoverage) < 0.01 &&
+      Math.abs(timeInfo.seasonDay - this.#panoSeasonDay) < 0.5
     if (unchanged) return false
     s[0] = sun[0]
     s[1] = sun[1]
@@ -1359,6 +1372,7 @@ export class Renderer {
     this.#panoOvercast = overcast
     this.#panoSteps = steps
     this.#panoForestCoverage = timeInfo.forestCoverage
+    this.#panoSeasonDay = timeInfo.seasonDay
     this.#panoCooldown = 2
     return true
   }
@@ -1694,6 +1708,8 @@ export class Renderer {
       timeInfo = this.adaptiveQuality.apply(timeInfo)
     }
     ctx.timeInfo = timeInfo
+    if (ctx.season?.day !== timeInfo.seasonDay)
+      ctx.season = { day: timeInfo.seasonDay, ...seasonState(timeInfo.seasonDay) }
 
     // Internal render scale — adaptive quality's last rung, or a manual
     // override. Applying it rebuilds the render targets, so act only on real
@@ -1707,6 +1723,16 @@ export class Renderer {
   }
 
   // Sun / moon / primary light blend — all written into stable ctx slots.
+  // Surfaces wet within seconds once rain starts but take minutes to dry. The
+  // wetness control is a floor on top (e.g. ground still wet after a shower).
+  #updateWetness(ctx, timeInfo) {
+    const rainWet = smoothstep2(0, 0.3, timeInfo.rain)
+    if (Number.isNaN(this.#rainWetness)) this.#rainWetness = rainWet
+    const tauSec = rainWet > this.#rainWetness ? 4 : 90
+    this.#rainWetness += (rainWet - this.#rainWetness) * (1 - Math.exp(-ctx.simDeltaTime / 1000 / tauSec))
+    ctx.wetness = Math.max(timeInfo.wetness, this.#rainWetness)
+  }
+
   #updateLighting(ctx, timeInfo) {
     computeAtmosphereSkyColorInto(ctx.skyColor, timeInfo)
     const sun = timeInfo.sunPosition
@@ -1727,9 +1753,11 @@ export class Renderer {
     ctx.primaryLightStrength = blend + inv * 0.15
 
     const night = nightFactor(timeInfo.timeOfDay)
-    ctx.fireflyFactor = night * timeInfo.fireflyIntensity
-    ctx.flyFactor = (1 - night) * timeInfo.flyIntensity
-    ctx.beeFactor = (1 - night) * timeInfo.beeIntensity
+    this.#updateWetness(ctx, timeInfo)
+    const { insects } = ctx.season
+    ctx.fireflyFactor = night * timeInfo.fireflyIntensity * insects
+    ctx.flyFactor = (1 - night) * timeInfo.flyIntensity * insects
+    ctx.beeFactor = (1 - night) * timeInfo.beeIntensity * insects
   }
 
   #updateCamera(ctx, timeInfo) {

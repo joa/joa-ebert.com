@@ -172,7 +172,7 @@ function cpuWeatherField(data, qx, qz, timeSec, clumpScale) {
 }
 
 function cpuCloudDensity(data, px, py, pz, timeSec, cloud, windX, windZ) {
-  const { cloudBase, cloudTop, cloudCoverage, cloudClumping, cloudClumpScale } = cloud
+  const { cloudBase, cloudTop, cloudCoverage, cloudClumping, cloudClumpScale, cloudBaseLift } = cloud
   const margin = (cloudTop - cloudBase) * CLOUD_OVERSHOOT
   const wobble = (skyFbm5(data, px / 260 + 8.3, py / 260, pz / 260 + 2.1, timeSec) - 0.47) * margin
   const slabBase = cloudBase + wobble
@@ -191,12 +191,14 @@ function cpuCloudDensity(data, px, py, pz, timeSec, cloud, windX, windZ) {
   const relH = (py - slabBase) / (slabTop - slabBase)
   const vEnv =
     smoothstep(sat(relH / (0.15 * ceiling))) * (1 - smoothstep(sat((relH - ceiling * 0.4) / (ceiling * 0.6))))
+  const baseLift = (1 - smoothstep(sat(relH / 0.4))) * cloudBaseLift * (1.5 - weather)
+  const threshold = coverage + baseLift
   const base = skyCascadeFbm(data, qx, qy, qz, timeSec)
   const detail = skyFbm5(data, qx * 3 + 0.5, qy * 3 + 1.7, qz * 3 + 3.1, timeSec)
   const detail2 = skyFbmDetail4(data, qx * 6.5 + 2.3, qy * 6.5 + 0.8, qz * 6.5 + 4.1, timeSec)
-  const erode = (detail * 0.7 + detail2 * 0.3) * 0.25 * (1 - smoothstep(sat((base - coverage) / 0.15)))
+  const erode = (detail * 0.7 + detail2 * 0.3) * 0.25 * (1 - smoothstep(sat((base - threshold) / 0.15)))
   const shaped = base - erode
-  return smoothstep(sat((shaped - coverage) / 0.08)) * vEnv
+  return smoothstep(sat((shaped - threshold) / 0.08)) * vEnv
 }
 
 export function computeCloudLightOcclusion(ctx, noiseData, windUniforms, prevOcclusion) {

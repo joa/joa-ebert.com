@@ -123,15 +123,22 @@ fn cloudDensity(p: vec3f) -> f32 {
   let relH = (p.y - slabBase) / (slabTop - slabBase);
   let vEnv = smoothstep(0.0, 0.15 * ceiling, relH) * (1.0 - smoothstep(ceiling * 0.40, ceiling, relH));
 
+  // Height-dependent coverage (Schneider 2015): with one threshold at every
+  // height, every cloud reaches the same floor and the underside shears flat.
+  // Raising it toward the base lets only dense cores hang down, so the underside
+  // follows the 3D noise contours. Lanes between weather cells lift the most.
+  let baseLift = (1.0 - smoothstep(0.0, 0.4, relH)) * sky.cloudBaseLift * (1.5 - weather);
+  let threshold = coverage + baseLift;
+
   let base = cascadeFbm(q);
 
   let detail = fbm5(q * 3.0 + vec3f(0.5, 1.7, 3.1));
   let detail2 = fbmDetail(q * 6.5 + vec3f(2.3, 0.8, 4.1)) * 0.5;
   let erode = (detail * 0.7 + detail2 * 0.3) * 0.25
-            * (1.0 - smoothstep(coverage, coverage + 0.15, base));
+            * (1.0 - smoothstep(threshold, threshold + 0.15, base));
   let shaped = base - erode;
 
-  let density = smoothstep(coverage, coverage + 0.08, shaped) * vEnv;
+  let density = smoothstep(threshold, threshold + 0.08, shaped) * vEnv;
   return density;
 }
 
@@ -494,9 +501,12 @@ fn fragmentMain(input: SkyVertexOutput) -> @location(0) vec4f {
 
   let sunUp = max(frame.sunDirection.y, 0.0);
 
-  // Dawn/dusk band
+  // Dawn/dusk band. Keyed to the sun's true elevation: golden hour lives within
+  // ~6° of the horizon and is gone by ~13° (sin 0.22). A winter noon sun at
+  // northern latitudes only climbs to ~16°, so a band peaking any higher turns
+  // the whole winter day into a mauve dusk (orange mixed into blue, then AgX).
   let sunEl = frame.sunDirection.y;
-  let dawnBandW = smoothstep(-0.20, 0.30, sunEl) * (1.0 - smoothstep(0.30, 0.60, sunEl));
+  let dawnBandW = smoothstep(-0.20, 0.02, sunEl) * (1.0 - smoothstep(0.08, 0.22, sunEl));
   let dawnBand = smoothstep(-0.08, 0.22, dir.y) * (1.0 - smoothstep(0.22, 0.55, dir.y));
   let dawnColor = mix(vec3f(1.0, 0.40, 0.10), vec3f(1.0, 0.65, 0.30), sky.sunIntensity);
   color = mix(color, dawnColor, dawnBand * 0.65 * dawnBandW * 0.5);

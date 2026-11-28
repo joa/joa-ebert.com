@@ -78,7 +78,8 @@
 //   grassWidthFactor:  f32,
 //   alphaThreshold:    f32,
 //   dewAmount:         f32,  // 0 = none, 1 = full dew (morning tint at blade tips)
-// }
+//   dormancy:          f32,  // offset 16: 0 midsummer → 1 midwinter, see season.js
+// }                          // size 20 → 32
 // Textures: windNoise + sampler.
 
 // Flower pass
@@ -86,7 +87,7 @@
 //   sway:           f32,
 //   alphaThreshold: f32,
 //   heightFactor:   f32,   // follows grassHeightFactor so flowers scale with grass
-//   pad1:           f32,
+//   bloom:          f32,   // share of flowers in bloom, see season.js
 // }
 // Textures: windNoise + sampler.
 
@@ -117,7 +118,8 @@
 //   cloudLightOcclusion: f32,
 //   debugMode:           f32,   // ?dbg=N URL param, 0 = normal
 //   emissiveIntensity:   f32,   // bike head/tail lamp glow multiplier
-// }
+//   wetness:             f32,   // offset 64: 0 dry → 1 soaked (lags rain, see Renderer#updateWetness)
+// }                             // size 68 → 80
 // Textures: gAlbedo, gNormal, gDepth, shadowMap, cloudShadow + comparison sampler.
 
 // Firefly lights pass (fullscreen additive)
@@ -164,6 +166,10 @@
 //   mountainSteps:    u32,     // offset 164
 //   cloudClumping:    f32,     // offset 168: coverage swing between weather cells
 //   cloudClumpScale:  f32,     // offset 172: weather cell size in world units
+//   cloudBaseLift:    f32,     // offset 176: coverage raise at the cloud base (ragged undersides)
+//   leafCover:        f32,     // offset 180: broadleaf canopy, see season.js
+//   leafTurn:         f32,     // offset 184: autumn colouring of the canopy
+//   dormancy:         f32,     // offset 188: lowers the mountain snow line in winter
 // }
 // Textures: mountainHeightmap + 3D noise + samplers.
 
@@ -330,13 +336,13 @@ export const UNIFORM_BYTES = {
   bikeObject: 64,
   cloudShadow: 64,
   shadow: 32,
-  grass: 16,
+  grass: 32,
   flower: 16,
   bird: 32,
-  deferredLighting: 64,
+  deferredLighting: 80,
   fireflyLights: 528,
   bikeLights: 112,
-  sky: 176,
+  sky: 192,
   rain: 32,
   particle: 32,
   fireflySprite: 32,

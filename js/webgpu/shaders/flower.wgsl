@@ -38,7 +38,7 @@ struct FlowerUniforms {
   sway: f32,
   alphaThreshold: f32,
   heightFactor: f32,
-  pad1: f32,
+  bloom: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
@@ -83,8 +83,11 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   // when it's tall: height tracks grassHeightFactor linearly (like the blades),
   // footprint widens more gently so the silhouettes stay in proportion.
   let hf = flower.heightFactor;
-  let vScale = scale * hf;
-  let hScale = scale * mix(1.0, hf, 0.5);
+  // Out of season, dandelion blooms and puffs are gone: collapse them to a
+  // point (degenerate triangles cost nothing to raster). Clover stays green.
+  let inSeason = select(0.0, 1.0, isClover || fract(seed * 7.31) < flower.bloom);
+  let vScale = scale * hf * inSeason;
+  let hScale = scale * mix(1.0, hf, 0.5) * inSeason;
   var local = vec3f(input.position.x * widthMul * hScale, input.position.y * heightMul * vScale, input.position.z * widthMul * hScale);
 
   // Per-instance yaw so the crossed cards don't all align.

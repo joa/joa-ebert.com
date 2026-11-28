@@ -43,6 +43,8 @@ export class GPUContext {
   // Sun / moon / lighting
   // #####################
   timeInfo = null
+  wetness = 0
+  season = null // seasonState() of timeInfo.seasonDay, see season.js
   sunDirection = [0, 0, 0]
   primaryLightDir = { x: 0, y: 0, z: 0 }
   primaryLightStrength = 1.0
