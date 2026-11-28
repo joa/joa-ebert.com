@@ -164,7 +164,7 @@ CPU-side flock simulation. 500 (mobile) / 1000 (desktop) birds. Each frame: sepa
 11. CPU sun visibility + cloud light occlusion (every 4th frame)
 12. Grass/bird/effects uniform writes
 13. Sky, rain, god ray, fog, post-process uniform writes
-14. **GPU encode:** cloud shadow bake → shadow pass → G-buffer pass → scene pass (deferred lighting + firefly/bike lights + sky + rain + particles + fireflies, all in **one** render pass) → SSAO + blur → bloom (extract → down → up) → god rays → post-process composite → submit
+14. **GPU encode:** cloud shadow bake → shadow pass → G-buffer pass → scene pass (deferred lighting + firefly/bike lights + sky + rain + particles + dust + fireflies, all in **one** render pass) → SSAO + blur → bloom (extract → down → up) → god rays → post-process composite → submit
 
 **Uniform buffers:** every one is a `UniformBuffer` (GPU buffer + host staging exposed as `.f` / `.dv`, submitted by `.write()`), allocated from the `UNIFORM_BYTES` table in `uniform-catalog.js` — which documents the matching WGSL struct and byte offsets right above it — and seeded from `UNIFORM_SEED` in `renderer.js`. Adding a uniform means documenting the struct, adding its size, and writing a writer.
 

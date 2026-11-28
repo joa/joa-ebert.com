@@ -43,6 +43,7 @@ const PASS_ENTRIES = {
   bird: UNIFORM_ONLY,
   rain: UNIFORM_ONLY,
   particle: UNIFORM_ONLY,
+  dust: UNIFORM_ONLY,
   fireflySprite: UNIFORM_ONLY,
   insect: UNIFORM_ONLY,
   cloudShadowBake: [uniform(F)],
@@ -237,6 +238,7 @@ export function createAllPipelines(device, presentationFormat) {
     sky: { shader: "sky.wgsl", groups: ["frame", "sky"], targets: scene, depth: DEPTH_TEST_LEQUAL },
     rain: { shader: "rain.wgsl", groups: ["frame", "rain"], vb: RAIN_VB, targets: sceneAlpha, depth: DEPTH_TEST_ONLY, topology: "line-list" }, // prettier-ignore
     particle: { shader: "particle.wgsl", groups: ["frame", "particle"], vb: PARTICLE_VB, targets: sceneAdditive, depth: DEPTH_TEST_ONLY, topology: "triangle-strip" }, // prettier-ignore
+    dust: { shader: "dust.wgsl", groups: ["frame", "dust"], targets: sceneAdditive, depth: DEPTH_TEST_ONLY, topology: "triangle-strip" }, // prettier-ignore
     fireflySprite: { shader: "firefly.wgsl", groups: ["frame", "fireflySprite"], vb: SPRITE_VB, targets: sceneAdditive, depth: DEPTH_TEST_ONLY, topology: "triangle-strip" }, // prettier-ignore
     insect: { shader: "insect.wgsl", groups: ["frame", "insect"], vb: INSECT_VB, targets: sceneAlpha, depth: DEPTH_TEST_ONLY, topology: "triangle-strip" }, // prettier-ignore
 

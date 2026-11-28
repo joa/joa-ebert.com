@@ -766,6 +766,8 @@ export class TimeSystem {
     p.fireflyLightRadius = L(kA.fireflyLightRadius, kB.fireflyLightRadius, 4.0)
     p.flyIntensity = L(kA.flyIntensity, kB.flyIntensity, 1.0)
     p.beeIntensity = L(kA.beeIntensity, kB.beeIntensity, 1.0)
+    p.dustIntensity = L(kA.dustIntensity, kB.dustIntensity, 1.2)
+    p.dustDensity = L(kA.dustDensity, kB.dustDensity, 1.0)
     p.chemtrailCount = L(kA.chemtrailCount, kB.chemtrailCount, 6)
     p.chemtrailOpacity = L(kA.chemtrailOpacity, kB.chemtrailOpacity, 0.45)
     p.chemtrailWidth = L(kA.chemtrailWidth, kB.chemtrailWidth, 0.005)

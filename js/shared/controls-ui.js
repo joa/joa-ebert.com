@@ -100,6 +100,8 @@ const PARAMS = [
   { key: "fireflyLightRadius", label: "Firefly Light Radius", min: 0.5, max: 12, step: 0.25 },
   { key: "flyIntensity", label: "Fly Intensity", min: 0, max: 3, step: 0.05 },
   { key: "beeIntensity", label: "Bee Intensity", min: 0, max: 3, step: 0.05 },
+  { key: "dustIntensity", label: "Dust Intensity", min: 0, max: 8, step: 0.05 },
+  { key: "dustDensity", label: "Dust Density", min: 0, max: 1, step: 0.01 },
   { key: "sparkleEnabled", label: "Text Sparkles", type: "bool" },
   { key: "sparkleIntensity", label: "Sparkle Intensity", min: 0, max: 3, step: 0.05 },
   { key: "sparkleDensity", label: "Sparkle Density", min: 0.5, max: 20, step: 0.5 },

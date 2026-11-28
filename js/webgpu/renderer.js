@@ -85,6 +85,9 @@ const FOV_FULL_DEG = S.isMobile ? 111 : 90
 const FOV_COMPACT_DEG = 55
 const DEG_TO_RAD = Math.PI / 180
 const SECONDS_PER_DAY = 86400
+// Dust motes at full density. Each is a 1–7 px sprite placed in the vertex
+// shader, so the count costs vertex work only, not overdraw.
+const DUST_MAX_MOTES = S.lowSpec ? 12000 : 40000
 const NEAR = 0.01
 const FAR = 1000
 const MS_TO_SEC = 0.001
@@ -533,7 +536,7 @@ export class Renderer {
     // The pano samples with a repeat sampler so the azimuth seam wraps cleanly.
     bind("sky", [uniform("sky"), this.#tex.mountainHeightmap.view, gpu.linearClamp, this.#tex.noise.view, gpu.linearRepeat, this.#tex.mountainPano.view, gpu.linearRepeat]) // prettier-ignore
     bind("mountainPano", [uniform("sky"), this.#tex.mountainHeightmap.view, gpu.linearClamp, this.#tex.noise.view, gpu.linearRepeat]) // prettier-ignore
-    for (const name of ["bird", "rain", "particle", "fireflySprite"]) bind(name, [uniform(name)])
+    for (const name of ["bird", "rain", "particle", "dust", "fireflySprite"]) bind(name, [uniform(name)])
     bind("fly", [uniform("fly")], "insect")
     bind("bee", [uniform("bee")], "insect")
   }
@@ -1521,6 +1524,7 @@ export class Renderer {
       this.#uniforms.particle.write()
       this.#drawInstanced(pass, this.#pipelines.particle, this.#bg.particle, this.#geo.particle, 4, eff.particleCount)
     }
+    this.#drawDust(pass, ctx, timeInfo)
     if (this.#geo.firefly && eff?.fireflyCount && ctx.fireflyFactor > 0) {
       this.#uniforms.fireflySprite.f[0] = ctx.fireflyFactor
       this.#uniforms.fireflySprite.write()
@@ -1532,6 +1536,23 @@ export class Renderer {
     this.#drawInsects(pass, timeInfo, "bee", ctx.beeFactor)
 
     for (const mod of this.#eventModules) mod.renderForward(pass, ctx)
+  }
+
+  #drawDust(pass, ctx, timeInfo) {
+    const intensity = timeInfo.dustIntensity * (1 - timeInfo.rain)
+    const moteCount = Math.round(DUST_MAX_MOTES * timeInfo.dustDensity)
+    if (intensity <= 0 || moteCount <= 0) return
+    const { f } = this.#uniforms.dust
+    const sky = ctx.skyColor
+    f[0] = sky.r
+    f[1] = sky.g
+    f[2] = sky.b
+    f[3] = intensity
+    f[4] = (ctx.cloudLightOcclusion ?? 1) * (ctx.mountainVisibility ?? 1)
+    this.#uniforms.dust.write()
+    pass.setPipeline(this.#pipelines.dust)
+    pass.setBindGroup(1, this.#bg.dust)
+    pass.draw(4, moteCount)
   }
 
   #drawInsects(pass, timeInfo, name, factor) {

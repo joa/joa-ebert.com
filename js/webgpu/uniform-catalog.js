@@ -189,6 +189,14 @@
 // }
 // Struct 16 bytes, buffer 32.
 
+// Dust pass (procedural motes, no vertex buffer)
+// struct DustUniforms {
+//   skyColor:     vec3f,
+//   intensity:    f32,
+//   sunOcclusion: f32,   // cloud × mountain cover of the sun
+// }
+// Struct 20 bytes, rounded to 32 (vec3f sets 16-byte alignment). Buffer 32.
+
 // Firefly sprite pass
 // struct FireflySpriteUniforms {
 //   fireflyFactor: f32,
@@ -349,6 +357,7 @@ export const UNIFORM_BYTES = {
   sky: 208,
   rain: 32,
   particle: 32,
+  dust: 32,
   fireflySprite: 32,
   fly: 32,
   bee: 32,
