@@ -15,7 +15,8 @@ import { BLADE_HEIGHT, BLADE_WIDTH, TILE_SIZE } from "./gpu-buffers.js"
 // Dispatches per-tile blade computation to a web worker so the main thread is
 // never blocked by voronoi/noise math. tileCoords are marked immediately on
 // dispatch so the same tile isn't re-queued; the computed slices arrive async
-// and are flushed to the GPU each frame via flush(). The static per-blade
+// and are flushed to the GPU each frame via flush(), which records them in
+// uploadedCoords (what culling must trust). The static per-blade
 // attributes of each layer are generated the same way, once.
 
 export class GrassTileWorker {
@@ -97,10 +98,18 @@ export class GrassTileWorker {
   flush(queue, grass) {
     for (const { index, attribs } of this.#pendingAttribs) queue.writeBuffer(grass.layers[index].attribs, 0, attribs)
     this.#pendingAttribs.length = 0
-    for (const { bladeStart, index, dynArr, noiseArr } of this.#pendingTiles) {
+    for (const { tx, tz, bladeStart, index, dynArr, noiseArr } of this.#pendingTiles) {
       const layer = grass.layers[index]
+      // Drop stale results. Under fast camera motion a slot is reassigned while
+      // its previous tile is still computing on another worker; if that older
+      // result landed last, the slot would keep a tile from behind the camera
+      // and never be requested again, leaving a bare patch.
+      const slot = bladeStart / layer.bladesPerTile
+      if (layer.tileCoords[slot * 2] !== tx || layer.tileCoords[slot * 2 + 1] !== tz) continue
       queue.writeBuffer(layer.dynamic, bladeStart * 24, dynArr)
       queue.writeBuffer(layer.noise, bladeStart * 20, noiseArr)
+      layer.uploadedCoords[slot * 2] = tx
+      layer.uploadedCoords[slot * 2 + 1] = tz
     }
     this.#pendingTiles.length = 0
   }

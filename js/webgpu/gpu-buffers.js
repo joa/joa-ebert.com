@@ -89,7 +89,10 @@ function buildGrassLayer(gpu, { seed, gridSize, bladesPerTile, distant = false }
     attribs: gpu.createBuffer(bladeCount * 3 * 4, V | CD),
     // Per-blade noise: [tuftDist, tuftSeed, noiseX, noiseY, noiseZ] stride 20
     noise: gpu.createBuffer(bladeCount * 5 * 4, V | CD),
+    // Tile each slot is assigned to (set on dispatch) and the tile whose blades
+    // the GPU buffers actually hold (set on upload); they differ while in flight.
     tileCoords: new Int32Array(gridSize * gridSize * 2).fill(TILE_UNSET),
+    uploadedCoords: new Int32Array(gridSize * gridSize * 2).fill(TILE_UNSET),
   }
 }
 

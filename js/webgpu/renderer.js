@@ -91,6 +91,10 @@ const DUST_MAX_MOTES = S.lowSpec ? 12000 : 40000
 const NEAR = 0.01
 const FAR = 1000
 const MS_TO_SEC = 0.001
+// Ground heightmap footprint (world units, centred on the origin) and resolution.
+const GROUND_HM_SIZE_WU = 80
+const GROUND_HM_HALF_WU = GROUND_HM_SIZE_WU / 2
+const GROUND_HM_RES = 512
 const SHADOW_DISTANCE_WU = 40
 // Extends the shadow frustum's near-to-light bound so overhead casters (the bird
 // flock, up to ~35 wu altitude) fall inside the ortho volume instead of being
@@ -268,7 +272,7 @@ export class Renderer {
   #grassTileWorker = new GrassTileWorker()
   #flowerField = null
   #mountainHeightmap = new GPUHeightmap(S.lowSpec ? 1024 : 2048, 20000, { heightLowByte: true })
-  #groundHeightmap = new GPUHeightmap(512, 80)
+  #groundHeightmap = new GPUHeightmap(GROUND_HM_RES, GROUND_HM_SIZE_WU)
   #noiseData = null
 
   // Grass frustum culling — one culler per clip volume (camera and shadow light)
@@ -426,7 +430,7 @@ export class Renderer {
       this.#mountainHeightmap.readback(gpu.device, this.#tex.mountainHeightmap.texture),
       this.#groundHeightmap.readback(gpu.device, this.#tex.groundHeightmap.texture),
     ])
-    this.#grassTileWorker.setHeightmap(this.#groundHeightmap.data, 512, 80)
+    this.#grassTileWorker.setHeightmap(this.#groundHeightmap.data, GROUND_HM_RES, GROUND_HM_SIZE_WU)
 
     this.#flowerField = new FlowerField((x, z) => this.#sampleGround(x, z))
     this.#flowerField.update(ctx.cameraPosition[0], ctx.cameraPosition[2])
@@ -861,8 +865,12 @@ export class Renderer {
     )
   }
 
+  // Clamped to the heightmap edge like the ground shader's clamp sampler, so the
+  // camera doesn't drop when it leaves the heightmap footprint.
   #sampleGround(x, z) {
-    return this.#groundHeightmap.ready ? this.#groundHeightmap.sampleBilinear(x, z, 1) : 0
+    if (!this.#groundHeightmap.ready) return 0
+    const clampWu = v => Math.max(-GROUND_HM_HALF_WU, Math.min(GROUND_HM_HALF_WU, v))
+    return this.#groundHeightmap.sampleBilinear(clampWu(x), clampWu(z), 1)
   }
 
   // Mouse ray in world space (reused object), or null if view matrices aren't ready.

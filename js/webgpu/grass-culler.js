@@ -92,15 +92,17 @@ export class GrassCuller {
     p[23] = r4w - r3w
   }
 
-  // Does the dense layer currently map world tile (tx, tz)? Its ring buffer
+  // Does the dense layer currently draw world tile (tx, tz)? Its ring buffer
   // assigns each tile a fixed slot by coordinate modulo, so one lookup answers
-  // both "inside the dense footprint" and "already streamed in".
+  // both "inside the dense footprint" and "already streamed in". It must read
+  // uploadedCoords: tileCoords flip on dispatch, and trusting them would drop
+  // the sparse tile before the dense blades exist (bare ground in fast moves).
   #denseCovers(dense, tx, tz) {
     const g = dense.gridSize
     const sx = ((tx % g) + g) % g
     const sz = ((tz % g) + g) % g
     const slot = (sz * g + sx) * 2
-    return dense.tileCoords[slot] === tx && dense.tileCoords[slot + 1] === tz
+    return dense.uploadedCoords[slot] === tx && dense.uploadedCoords[slot + 1] === tz
   }
 
   // Emits near runs into out and (when farSq > 0) far runs into farOut; a run
@@ -202,7 +204,7 @@ export class GrassCuller {
       const lodWu = layer.distant && view ? (view.lodDistanceWu ?? 0) : 0
       this.#cullLayer(
         i,
-        layer.tileCoords,
+        layer.uploadedCoords,
         slotCount,
         inflateWu,
         maxYWu,

@@ -20,7 +20,8 @@ function sampleHeight(x, z) {
   const size = hmSize
   const u = x / hmWuSize + 0.5
   const v = z / hmWuSize + 0.5
-  if (u < 0 || u > 1 || v < 0 || v > 1) return 0.0
+  // No early-out past the edge: the clamps below hold the edge height, like the
+  // ground shader's clamp sampler. Returning 0 there buried blades beyond ±40 wu.
   const px = Math.max(0, Math.min(size - 1.001, u * size - 0.5))
   const pz = Math.max(0, Math.min(size - 1.001, v * size - 0.5))
   const ix0 = Math.floor(px),
@@ -122,6 +123,6 @@ self.onmessage = ({ data }) => {
   if (data.type === "compute") {
     const { tx, tz, bladeStart, bladeCount, index, seed } = data
     const { dynArr, noiseArr } = computeTileBlades(tx, tz, bladeCount, seed)
-    self.postMessage({ bladeStart, index, dynArr, noiseArr }, [dynArr.buffer, noiseArr.buffer])
+    self.postMessage({ tx, tz, bladeStart, index, dynArr, noiseArr }, [dynArr.buffer, noiseArr.buffer])
   }
 }
