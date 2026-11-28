@@ -170,6 +170,8 @@
 //   leafCover:        f32,     // offset 180: broadleaf canopy, see season.js
 //   leafTurn:         f32,     // offset 184: autumn colouring of the canopy
 //   dormancy:         f32,     // offset 188: lowers the mountain snow line in winter
+//   chemtrailClockSec:    f32, // offset 192: UTC second of the day, so every visitor sees the same flights
+//   chemtrailPersistence: f32, // offset 196: upper-air humidity, scales trail lifetime and spreading
 // }
 // Textures: mountainHeightmap + 3D noise + samplers.
 
@@ -342,7 +344,7 @@ export const UNIFORM_BYTES = {
   deferredLighting: 80,
   fireflyLights: 528,
   bikeLights: 112,
-  sky: 192,
+  sky: 208,
   rain: 32,
   particle: 32,
   fireflySprite: 32,

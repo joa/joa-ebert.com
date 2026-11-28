@@ -84,6 +84,7 @@ import { isDark } from "../components/theme-toggle.js"
 const FOV_FULL_DEG = S.isMobile ? 111 : 90
 const FOV_COMPACT_DEG = 55
 const DEG_TO_RAD = Math.PI / 180
+const SECONDS_PER_DAY = 86400
 const NEAR = 0.01
 const FAR = 1000
 const MS_TO_SEC = 0.001
@@ -1088,6 +1089,8 @@ export class Renderer {
     f[45] = ctx.season.leafCover
     f[46] = ctx.season.leafTurn
     f[47] = ctx.season.dormancy
+    f[48] = (Date.now() / 1000) % SECONDS_PER_DAY
+    f[49] = timeInfo.chemtrailPersistence
     uniforms.write()
   }
 

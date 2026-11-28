@@ -412,76 +412,185 @@ fn sampleMountainPano(dir: vec3f) -> vec4f {
 }
 
 // Chemtrails
+//
+// Each trail is one airliner on a straight track, and the plume ages along it:
+// at the head two thin engine plumes that diffuse into one, toward the tail a
+// band that has widened, drifted downwind, rippled and broken into clumps.
+// Flights repeat on a period that divides the day exactly, so the clock's wrap
+// at UTC midnight is seamless; every repeat flies a fresh track.
 
-fn chemtrailSample(rayDir: vec3f, idx: i32) -> f32 {
-  let fi = f32(idx);
-  let ra = fract(sin(fi * 127.1) * 43758.5453);
-  let rb = fract(sin(fi * 311.7) * 43758.5453);
-  let rc = fract(sin(fi * 74.7) * 43758.5453);
-  let rd_hash = fract(sin(fi * 246.1) * 43758.5453);
-  let re = fract(sin(fi * 183.7) * 43758.5453);
-  let rf = fract(sin(fi * 419.2) * 43758.5453);
+const SECONDS_PER_DAY: f32 = 86400.0;
+const CONTRAIL_WIDTH_REF_DISTANCE: f32 = 2000.0; // chemtrailWidth is the head's angular width at this range
+const CONTRAIL_FORMATION_SEC: f32 = 1.5;         // exhaust condenses a short gap behind the engines
+const CONTRAIL_DRIFT_SPEED: f32 = 1.5;           // wu/s of upper-level wind carrying older segments away
+const CONTRAIL_FADE_LIFETIMES: f32 = 2.5;        // a plume is gone this many lifetimes after it formed
+const CONTRAIL_CULL_RADIUS: f32 = 4.0;           // in plume widths, past the widest fluffed edge
 
-  let az = ra * 6.28318 + frame.time * TIME_SCALE * 0.05 * (rc * 2.0 - 1.0);
-  let T_dir = vec3f(sin(az), 0.0, cos(az));
-
-  let altitude = 1200.0 + rd_hash * 800.0;
-  let posAz = rb * 6.28318;
-  let posR = 600.0 + re * 2200.0;
-  let P = vec3f(frame.cameraPosition.x + sin(posAz) * posR,
-                altitude,
-                frame.cameraPosition.z + cos(posAz) * posR);
-
-  let w = frame.cameraPosition - P;
-  let b = dot(rayDir, T_dir);
-  let fd = dot(rayDir, w);
-  let ed = dot(T_dir, w);
-  let den = max(1.0 - b * b, 5e-4);
-  let s = (ed - fd * b) / den;
-  let tr = s * b - fd;
-
-  if (tr < 10.0) {
-    return 0.0;
-  }
-
-  let halfLen = 2000.0 + rf * 2000.0;
-  let endFade = 1.0 - smoothstep(halfLen - 600.0, halfLen, abs(s));
-  if (endFade < 0.001) {
-    return 0.0;
-  }
-
-  let cr = frame.cameraPosition + rayDir * tr;
-  let ct = P + T_dir * s;
-  let dist3D = length(cr - ct);
-  let angDist = dist3D / tr;
-  let wAng = sky.chemtrailWidth * (1.0 + rd_hash * 1.2);
-  if (angDist > wAng * 4.0) {
-    return 0.0;
-  }
-  let profile = exp(-angDist * angDist / (wAng * wAng));
-
-  return profile * endFade;
+fn contrailHash(seed: f32, salt: f32) -> f32 {
+  return fract(sin(seed * 12.9898 + salt * 78.233) * 43758.5453);
 }
 
-fn renderChemtrails(dir: vec3f, sunUp: f32) -> vec3f {
-  if (sky.chemtrailCount == 0u) {
-    return vec3f(0.0);
+// Static noise (unlike noise3, which scrolls with time), so detail stays fixed to the plume.
+fn contrailNoise(p: vec3f) -> f32 {
+  return textureSampleLevel(noiseTex, noiseSampler, p / NOISE_WRAP_SCALE, 0.0).r;
+}
+
+fn contrail(rayDir: vec3f, trailIndex: i32, trailColor: vec3f, pixelRad: f32) -> vec4f {
+  let fi = f32(trailIndex);
+  let flightsPerDay = floor(mix(50.0, 90.0, contrailHash(fi, 1.0)));
+  let periodSec = SECONDS_PER_DAY / flightsPerDay;
+  let clockSec = sky.chemtrailClockSec + contrailHash(fi, 2.0) * periodSec;
+  let flight = floor(clockSec / periodSec);
+  let sinceTakeoffSec = clockSec - flight * periodSec;
+  let seed = fi * 131.0 + flight % flightsPerDay;
+
+  let headingRad = contrailHash(seed, 3.0) * 2.0 * PI;
+  let track = vec3f(sin(headingRad), 0.0, cos(headingRad));
+  let side = vec3f(-track.z, 0.0, track.x);
+  let passAzimuthRad = contrailHash(seed, 4.0) * 2.0 * PI;
+  let passDistance = 600.0 + contrailHash(seed, 5.0) * 2200.0;
+  let midpoint = vec3f(frame.cameraPosition.x + sin(passAzimuthRad) * passDistance,
+                       1200.0 + contrailHash(seed, 6.0) * 800.0,
+                       frame.cameraPosition.z + cos(passAzimuthRad) * passDistance);
+  let halfLength = 2500.0 + contrailHash(seed, 7.0) * 2000.0;
+  let crossingSec = mix(200.0, 320.0, contrailHash(seed, 8.0));
+  let speed = 2.0 * halfLength / crossingSec;
+  let headS = -halfLength + speed * sinceTakeoffSec;
+
+  // Upper-air humidity decides everything about the tail: dry air keeps a short
+  // thin trail, ice-supersaturated air a persistent one that spreads into
+  // cirrus. Lifetime is capped so the last plume is gone before the next flight.
+  let humidity = contrailHash(seed, 9.0);
+  let lifetimeSec = min(mix(45.0, 420.0, pow(humidity, 0.7)) * sky.chemtrailPersistence,
+                        (periodSec - crossingSec - 20.0) / CONTRAIL_FADE_LIFETIMES);
+  let spreadPerSec = mix(0.02, 0.8, humidity * humidity) * sky.chemtrailPersistence;
+  let crowStrength = pow(contrailHash(seed, 10.0), 2.0);
+  let headWidth = sky.chemtrailWidth * CONTRAIL_WIDTH_REF_DISTANCE;
+
+  // Wind drift grows linearly with age, and age linearly with s, so the drifted
+  // trail is still a straight line — closest-approach on it stays exact.
+  let wind = normalize(vec3f(frame.windDirection.x, 0.0, frame.windDirection.y) + vec3f(1e-4, 0.0, 0.0));
+  let driftPerS = wind * (CONTRAIL_DRIFT_SPEED / speed);
+  let lineOrigin = midpoint + driftPerS * headS;
+  let lineDir = track - driftPerS;
+
+  let toCamera = frame.cameraPosition - lineOrigin;
+  let dirSq = dot(lineDir, lineDir);
+  let b = dot(rayDir, lineDir);
+  let sinSq = max(dirSq - b * b, 5e-4 * dirSq);
+  let s = (dot(lineDir, toCamera) - dot(rayDir, toCamera) * b) / sinSq;
+  let rayT = s * b - dot(rayDir, toCamera);
+  if (rayT < 10.0) {
+    return vec4f(0.0);
   }
-  let dayFade = smoothstep(0.0, 0.08, sunUp);
-  if (dayFade < 0.001) {
-    return vec3f(0.0);
+
+  // The aircraft: a speck at the head of the plume, about a pixel across.
+  var plane = 0.0;
+  if (headS < halfLength) {
+    let toHead = midpoint + track * headS - frame.cameraPosition;
+    let along = dot(toHead, rayDir);
+    let offAxisRad = length(toHead - rayDir * along) / max(along, 1.0);
+    plane = select(0.0, (1.0 - smoothstep(0.5, 1.5, offAxisRad / pixelRad)) * 0.8, along > 0.0);
   }
-  var result = vec3f(0.0);
+  let planeLayer = vec4f(trailColor * 0.5 * plane, plane);
+
+  let ageSec = (headS - s) / speed;
+  let ageRatio = ageSec / lifetimeSec;
+  let life = smoothstep(0.0, CONTRAIL_FORMATION_SEC, ageSec)
+           * smoothstep(-halfLength, -halfLength + 300.0, s)
+           * exp(-ageRatio) * (1.0 - smoothstep(1.5, CONTRAIL_FADE_LIFETIMES, ageRatio));
+  if (life < 0.002) {
+    return planeLayer;
+  }
+
+  // Detail is faded out by its size against the pixel footprint along the
+  // trail, which grows without bound toward the vanishing point.
+  let sFootprint = rayT * pixelRad * sqrt(dirSq / sinSq);
+  let detailLod = 1.0 - smoothstep(0.25, 1.0, sFootprint / 40.0);
+
+  // Crow instability (Crow, "Stability Theory for a Pair of Trailing Vortices",
+  // AIAA J. 8, 1970): the wingtip vortex pair grows a sinuous wave of ~8.6
+  // wingspans, then pinches off into a chain of vortex rings — the puffy,
+  // beaded look of an aging contrail. Real ones are far from periodic, so
+  // incommensurate sines (cheaper than a noise tap, which must wait for the
+  // cull) jitter the phase and amplitude.
+  let crowWavelength = 30.0 * headWidth;
+  let crowS = s * (2.0 * PI / crowWavelength) + contrailHash(seed, 11.0) * 2.0 * PI;
+  let crowPhase = crowS + 1.6 * sin(crowS * 0.37 + seed) + 0.9 * sin(crowS * 0.61 + seed * 2.3);
+  let crowLod = 1.0 - smoothstep(0.1, 0.4, sFootprint / crowWavelength);
+  let crowGrowth = crowStrength * smoothstep(15.0, 90.0, ageSec) * crowLod
+                 * smoothstep(-0.3, 0.8, sin(crowS * 0.23 + seed * 0.7));
+  let crowAmplitude = crowGrowth * headWidth * 1.8;
+  let meander = (sin(s / 900.0 + seed) + 0.5 * sin(s / 370.0 + seed * 1.7)) * min(ageSec * 0.3, 60.0);
+  let centre = lineOrigin + lineDir * s
+             + side * (crowAmplitude * sin(crowPhase) + meander)
+             + vec3f(0.0, crowAmplitude * 0.6 * cos(crowPhase), 0.0);
+  let offset = frame.cameraPosition + rayDir * rayT - centre;
+
+  // Turbulent diffusion widens the plume as √age; a sub-pixel plume is widened
+  // to a pixel with its opacity cut to match, so far segments don't crawl.
+  let width = headWidth * sqrt(1.0 + ageSec * spreadPerSec);
+  let profileWidth = max(width, pixelRad * rayT);
+  let coverage = width / profileWidth;
+  let engineOffset = headWidth * 1.2;
+  let lateral = dot(offset, side);
+  let leftU = (lateral - engineOffset) / profileWidth;
+  let rightU = (lateral + engineOffset) / profileWidth;
+  let v = offset.y / profileWidth;
+  if (min(abs(leftU), abs(rightU)) > CONTRAIL_CULL_RADIUS || abs(v) > CONTRAIL_CULL_RADIUS) {
+    return planeLayer;
+  }
+
+  let fluffScale = max(width * 1.5, 25.0);
+  let fluff = contrailNoise(vec3f(s / fluffScale, lateral / profileWidth, v + seed * 7.3 + ageSec * 0.01));
+  let fluffLod = 1.0 - smoothstep(0.25, 1.0, sFootprint / fluffScale);
+  // Fresh exhaust has a crisp edge; turbulence roughens it as the plume ages.
+  let roughness = 0.9 * smoothstep(5.0, 60.0, ageSec) * fluffLod;
+  let edgeScaleSq = pow(1.0 + (fluff - 0.5) * roughness, 2.0);
+  let profile = min(exp(-(leftU * leftU + v * v) * edgeScaleSq) + exp(-(rightU * rightU + v * v) * edgeScaleSq), 1.0);
+
+  let clumpScale = width * 4.0 + 120.0;
+  let clumpNoise = contrailNoise(vec3f(s / clumpScale, seed * 3.1, ageSec * 0.004));
+  let clumpLod = 1.0 - smoothstep(0.25, 1.0, sFootprint / clumpScale);
+  let clumps = mix(0.45, smoothstep(0.3, 0.7, clumpNoise), clumpLod);
+  let breakup = smoothstep(0.35, 1.1, ageRatio) * mix(0.4, 1.0, contrailHash(seed, 12.0));
+  let pinch = mix(1.0, 0.3 + 0.7 * pow(0.5 + 0.5 * cos(crowPhase), 2.0), crowGrowth * detailLod);
+
+  let thinning = sqrt(headWidth / width);
+  let alpha = min(sky.chemtrailOpacity * profile * coverage * thinning * life * mix(1.0, clumps, breakup) * pinch, 0.95);
+  let trailLayer = vec4f(trailColor * alpha, alpha);
+  return planeLayer + trailLayer * (1.0 - planeLayer.a);
+}
+
+// Premultiplied colour + coverage; composite with `sky * (1 - a) + rgb`.
+fn renderChemtrails(dir: vec3f) -> vec4f {
+  let sunEl = frame.sunDirection.y;
+  // At altitude the trails keep catching the sun a while after it has set below.
+  let dayFade = smoothstep(-0.06, 0.02, sunEl);
+  if (sky.chemtrailCount == 0u || dayFade < 0.001) {
+    return vec4f(0.0);
+  }
+
+  // Sunlight reaching the trails has crossed a long air path near the horizon:
+  // they glow amber at golden hour, well before the ground light turns.
+  let sunColor = mix(vec3f(1.0, 0.6, 0.34), vec3f(1.02, 1.00, 0.97), smoothstep(0.02, 0.3, sunEl));
+  let litScale = 1.0 - exp(-12.0 * max(sunEl + 0.06, 0.0));
+  // Ice crystals scatter strongly forward (asymmetry g ≈ 0.7–0.8 for cirrus;
+  // Baran, "A review of the light scattering properties of cirrus", JQSRT 110,
+  // 2009). Capped so trails beside the sun stay below the bloom threshold.
+  let cosTheta = dot(dir, normalize(frame.sunDirection));
+  let phase = mix(henyeyGreenstein(cosTheta, -0.2), henyeyGreenstein(cosTheta, 0.7), 0.75) * 4.0 * PI;
+  let skyFill = sky.zenithColor * 0.3 + sky.horizonColor * 0.2;
+  let ambient = mix(vec3f(dot(skyFill, vec3f(0.2126, 0.7152, 0.0722))), skyFill, 0.5);
+  let trailColor = sunColor * litScale * (0.6 + 0.35 * min(phase, 3.0)) + ambient;
+
+  let pixelRad = 2.0 / (frame.projectionMatrix[1][1] * frame.resolution.y);
+  var result = vec4f(0.0);
   for (var i: i32 = 0; i < i32(sky.chemtrailCount); i++) {
-    let fi = f32(i);
-    let rd_hash = fract(sin(fi * 246.1) * 43758.5453);
-    let alpha = chemtrailSample(dir, i);
-    let opacity = sky.chemtrailOpacity * (1.0 - rd_hash * 0.5) * dayFade;
-    let sunward = dot(dir, normalize(frame.sunDirection)) * 0.5 + 0.5;
-    let col = mix(vec3f(0.95, 0.97, 1.00), vec3f(1.00, 0.99, 0.95), sunward);
-    result += col * alpha * opacity;
+    let layer = contrail(dir, i, trailColor, pixelRad);
+    result += layer * (1.0 - result.a);
   }
-  return result;
+  return result * dayFade;
 }
 
 @fragment
@@ -498,8 +607,6 @@ fn fragmentMain(input: SkyVertexOutput) -> @location(0) vec4f {
   }
 
   var color = atmosphere(dir);
-
-  let sunUp = max(frame.sunDirection.y, 0.0);
 
   // Dawn/dusk band. Keyed to the sun's true elevation: golden hour lives within
   // ~6° of the horizon and is gone by ~13° (sin 0.22). A winter noon sun at
@@ -549,8 +656,8 @@ fn fragmentMain(input: SkyVertexOutput) -> @location(0) vec4f {
     color += sunCol * sunUpGate;
   }
 
-  // Chemtrails
-  color += renderChemtrails(dir, sunUp);
+  let chemtrails = renderChemtrails(dir);
+  color = color * (1.0 - chemtrails.a) + chemtrails.rgb;
 
   // Volumetric clouds
   let clouds = renderClouds(frame.cameraPosition, dir, frame.sunDirection, frame.sunDirection.y, input.texCoord);

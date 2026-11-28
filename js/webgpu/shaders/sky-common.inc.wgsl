@@ -58,6 +58,8 @@ struct SkyUniforms {
   leafCover: f32,
   leafTurn: f32,
   dormancy: f32,
+  chemtrailClockSec: f32,
+  chemtrailPersistence: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
