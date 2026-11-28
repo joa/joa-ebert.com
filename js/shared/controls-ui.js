@@ -49,6 +49,7 @@ const PARAMS = [
   { key: "godRaySteps", label: "God Ray Steps", min: 1, max: 256, step: 1 },
   { key: "lensFlareIntensity", label: "Lens Flare Intensity", min: 0, max: 2, step: 0.01 },
   { key: "rainbowIntensity", label: "Rainbow Intensity", min: 0, max: 2, step: 0.01 },
+  { key: "lensDirtIntensity", label: "Lens Dirt Intensity", min: 0, max: 2, step: 0.01 },
   { key: "grainStrength", label: "Film Grain Strength", min: 0, max: 0.3, step: 0.001 },
   { key: "vignetteStrength", label: "Vignette Strength", min: 0, max: 1, step: 0.01 },
   { key: "ssaoIntensity", label: "SSAO Intensity", min: 0, max: 1, step: 0.01 },

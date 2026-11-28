@@ -734,6 +734,7 @@ export class TimeSystem {
     p.grainStrength = L(kA.grainStrength, kB.grainStrength, 0.072)
     p.vignetteStrength = L(kA.vignetteStrength, kB.vignetteStrength, 1.0)
     p.rainbowIntensity = L(kA.rainbowIntensity, kB.rainbowIntensity, rainbowIntensity)
+    p.lensDirtIntensity = L(kA.lensDirtIntensity, kB.lensDirtIntensity, 0.25)
     p.grassHeightFactor = L(kA.grassHeightFactor, kB.grassHeightFactor, grassHeightFactor)
     p.grassWidthFactor = L(kA.grassWidthFactor, kB.grassWidthFactor, grassWidthFactor)
     p.flowerSway = L(kA.flowerSway, kB.flowerSway, flowerSway)

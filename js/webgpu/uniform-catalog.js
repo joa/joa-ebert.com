@@ -298,6 +298,8 @@
 //   vignetteStrength:    f32,               // offset  92
 //   rainIntensity:       f32,               // offset  96
 //   rainbowIntensity:    f32,               // offset 100
+//   lensDirtIntensity:   f32,               // offset 104
+//   sunOcclusion:        f32,               // offset 108: cloud × mountain cover of the sun
 //   bikeParams:          vec4f,             // offset 112: x count, y glow, z flare
 //   bikePos:             array<vec4f, 2>,   // offset 128: xyz world position per lamp
 //   bikeColor:           array<vec4f, 2>,   // offset 160: rgb radiant colour per lamp

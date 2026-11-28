@@ -52,6 +52,8 @@ struct PostProcessUniforms {
   vignetteStrength: f32,
   rainIntensity: f32,
   rainbowIntensity: f32,
+  lensDirtIntensity: f32,
+  sunOcclusion: f32,       // cloud × mountain cover of the sun, from the CPU march
   bikeParams: vec4f,        // x = light count, y = glow intensity, z = flare intensity
   bikePos: array<vec4f, 2>, // xyz = world position of each bike lamp
   bikeColor: array<vec4f, 2>, // rgb = radiant colour of each lamp
@@ -266,25 +268,26 @@ fn worldPosFromDepth(uv: vec2f, rawDepth: f32) -> vec3f {
 
 // Lens Flare
 
-fn lensFlare(uv: vec2f) -> vec3f {
+// Share of the on-screen sun disc not hidden by geometry; 0 off screen or below the horizon.
+fn sunScreenVisibility() -> f32 {
   let sun = pp.sunScreenPos;
-  if (sun.x < -0.3 || sun.x > 1.3 || sun.y < -0.3 || sun.y > 1.3 || frame.sunAboveHorizon < 0.02) {
-    return vec3f(0.0);
+  if (sun.x < 0.0 || sun.x > 1.0 || sun.y < 0.0 || sun.y > 1.0 || frame.sunAboveHorizon < 0.02) {
+    return 0.0;
   }
-
   var sunVis: f32 = 0.0;
-  if (sun.x >= 0.0 && sun.x <= 1.0 && sun.y >= 0.0 && sun.y <= 1.0) {
-    let px = 5.0 / frame.resolution;
-    for (var sx: i32 = -1; sx <= 1; sx++) {
-      for (var sy: i32 = -1; sy <= 1; sy++) {
-        let depth = ppLoadDepth(sun + vec2f(f32(sx), f32(sy)) * px);
-        if (depth >= 0.9999) { sunVis += 1.0; }
-      }
+  let px = 5.0 / frame.resolution;
+  for (var sx: i32 = -1; sx <= 1; sx++) {
+    for (var sy: i32 = -1; sy <= 1; sy++) {
+      let depth = ppLoadDepth(sun + vec2f(f32(sx), f32(sy)) * px);
+      if (depth >= 0.9999) { sunVis += 1.0; }
     }
-    sunVis /= 9.0;
-    let edgeDist = min(sun, 1.0 - sun);
-    sunVis *= smoothstep(0.0, 0.07, min(edgeDist.x, edgeDist.y));
   }
+  let edgeDist = min(sun, 1.0 - sun);
+  return sunVis / 9.0 * smoothstep(0.0, 0.07, min(edgeDist.x, edgeDist.y));
+}
+
+fn lensFlare(uv: vec2f, sunVis: f32) -> vec3f {
+  let sun = pp.sunScreenPos;
   if (sunVis < 0.001) {
     return vec3f(0.0);
   }
@@ -325,6 +328,51 @@ fn lensFlare(uv: vec2f) -> vec3f {
   result += vec3f(1.0, 0.93, 0.74) * lashes * vertical * rayFalloff * 0.13;
 
   return result * baseI;
+}
+
+// Lens dirt
+//
+// A well-kept lens is never spotless: a few dust specks and one faint greasy
+// smudge sit on the front element, far out of focus. They are invisible until
+// light falls on them, so the pattern only adds light, scaled by the bloom
+// buffer (a wide blur of the bright sources) plus glare around the sun — the
+// same "dirt mask × bloom" composite film and game cameras use.
+
+// One speck per occupied grid cell, kept inside its cell so no neighbour lookup
+// is needed. Out-of-focus dust renders as a soft disc with a slightly bright
+// rim, the defocused image of a point (a bokeh disc).
+fn lensSpecks(p: vec2f, cellSize: f32, occupancy: f32, salt: f32) -> f32 {
+  let cell = floor(p / cellSize);
+  let h = vec3f(ppRand(cell + salt), ppRand(cell + salt + 17.3), ppRand(cell + salt + 41.9));
+  if (h.x > occupancy) {
+    return 0.0;
+  }
+  let radius = cellSize * mix(0.08, 0.22, h.y * h.y); // skewed toward small specks
+  let centre = (cell + 0.5 + (h.yz - 0.5) * (1.0 - 2.0 * radius / cellSize)) * cellSize;
+  let d = length(p - centre) / radius;
+  let disc = 1.0 - smoothstep(0.75, 1.0, d);
+  return disc * (0.65 + 0.35 * smoothstep(0.4, 0.95, d)) * mix(0.3, 1.0, h.z);
+}
+
+fn lensDirtMask(uv: vec2f) -> f32 {
+  let p = vec2f(uv.x * frame.resolution.x / frame.resolution.y, uv.y);
+  // Mostly fine dust, only the odd larger fleck.
+  let specks = lensSpecks(p, 0.09, 0.05, 3.1) * 0.7 + lensSpecks(p, 0.03, 0.2, 7.7);
+  // Smudge: a few noise features (the texture tiles 32 per unit) stretched along a diagonal wipe.
+  let wipe = vec2f(p.x + p.y * 0.6, p.y - p.x * 0.6);
+  let smear = textureSampleLevel(ppNoiseTex, ppNoiseSampler, vec3f(wipe.x * 0.035, wipe.y * 0.11, 0.37), 0.0).r;
+  let smudge = smoothstep(0.55, 0.85, smear) * 0.35;
+  return specks + smudge;
+}
+
+fn lensDirt(uv: vec2f, bloom: vec3f, sunVis: f32) -> vec3f {
+  if (pp.lensDirtIntensity <= 0.0) {
+    return vec3f(0.0);
+  }
+  let aspect = frame.resolution.x / frame.resolution.y;
+  let sunR = length((uv - pp.sunScreenPos) * vec2f(aspect, 1.0));
+  let sunGlare = vec3f(1.0, 0.9, 0.75) * exp(-sunR * 3.5) * sunVis * pp.sunOcclusion;
+  return lensDirtMask(uv) * (bloom + sunGlare) * pp.lensDirtIntensity;
 }
 
 // Bike Lamp Glow + Lens Flare
@@ -616,8 +664,10 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   // fog ceiling where fogDensityAt ≈ 0, so they need no sky-override there.)
   let dofOverride = smoothstep(0.5, 1.0, dofBlurAmt);
 
-  // 4. Bloom
-  color += textureSampleLevel(bloomTex, bloomSampler, uv, 0.0).rgb * pp.bloomIntensity;
+  // 4. Bloom + the lens dirt it lights
+  let bloom = textureSampleLevel(bloomTex, bloomSampler, uv, 0.0).rgb * pp.bloomIntensity;
+  let sunVis = sunScreenVisibility();
+  color += bloom + lensDirt(uv, bloom, sunVis);
 
   // 5. God rays
   color += textureSampleLevel(godRayTex, godRaySampler, uv, 0.0).rgb * pp.godRayIntensity;
@@ -685,7 +735,7 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   color += pp.cgLift * (1.0 - color);
 
   // Lens flare + film grain
-  color += lensFlare(uv);
+  color += lensFlare(uv, sunVis);
   color += bikeLightGlow(uv);
   color += bikeLensFlare(uv);
   color += (ppRand(uv + fract(frame.time * 1.618)) - 0.5) * pp.grainStrength * (1.0 - luma * 0.5);

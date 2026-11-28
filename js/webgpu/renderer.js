@@ -1212,6 +1212,8 @@ export class Renderer {
     f[23] = timeInfo.vignetteStrength
     f[24] = rain
     f[25] = timeInfo.rainbowIntensity
+    f[26] = timeInfo.lensDirtIntensity
+    f[27] = (ctx.cloudLightOcclusion ?? 1) * (ctx.mountainVisibility ?? 1)
     f[28] = this.#bikeLights.length
     f[29] = timeInfo.bikeLightGlow ?? 1.0
     f[30] = timeInfo.bikeLightFlare ?? 1.0
