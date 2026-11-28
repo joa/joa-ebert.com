@@ -21,19 +21,20 @@ const PHASE_SPLIT = 0.6
 
 // Quality params scaled through two-phase lerp (integers unless float: true).
 // Priority order: cloud → shadow → fog/god rays (lowest).
+// mountainSteps is deliberately absent: it only feeds the rare panorama bake,
+// so it saves no per-frame time, and every change re-bakes a visibly different
+// ridge and tree silhouette — under a fluctuating FPS the horizon shimmers.
 const QUALITY_PARAMS = S.lowSpec
   ? [
       { key: "godRaySteps", min: 16, target: 32, targetAt: PHASE_SPLIT, max: 48 },
       { key: "cloudSteps", min: 6, target: 10, targetAt: 0.35, max: 20 },
       { key: "cloudShadowSteps", min: 2, target: 3, targetAt: PHASE_SPLIT, max: 3 },
-      { key: "mountainSteps", min: 8, target: 16, targetAt: 0.1, max: 16 },
       { key: "shadowGrassDensity", min: 0.5, target: 1, targetAt: PHASE_SPLIT, max: 1, float: true },
     ]
   : [
       { key: "godRaySteps", min: 32, target: 48, targetAt: PHASE_SPLIT, max: 64 },
       { key: "cloudSteps", min: 6, target: 12, targetAt: 0.35, max: 32 },
       { key: "cloudShadowSteps", min: 2, target: 3, targetAt: PHASE_SPLIT, max: 3 },
-      { key: "mountainSteps", min: 8, target: 64, targetAt: 0.1, max: 64 },
       { key: "shadowGrassDensity", min: 0.5, target: 1, targetAt: PHASE_SPLIT, max: 1, float: true },
     ]
 

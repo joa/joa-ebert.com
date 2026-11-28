@@ -37,7 +37,7 @@ const PARAMS = [
   { key: "cloudClumping", label: "Cloud Clumping", min: 0, max: 0.8, step: 0.01 },
   { key: "cloudClumpScale", label: "Cloud Clump Scale", min: 80, max: 2000, step: 10 },
   { key: "cloudBaseLift", label: "Cloud Base Lift", min: 0, max: 0.4, step: 0.01 },
-  { key: "mountainSteps", label: "Mountain Steps", min: 16, max: 96, step: 1 },
+  { key: "mountainSteps", label: "Mountain Steps", min: 8, max: 96, step: 1 },
   { key: "forestCoverage", label: "Forest Coverage", min: 0, max: 1, step: 0.01 },
   { key: "seasonDay", label: "Season (Day of Year)", min: 0, max: 365, step: 1 },
   { key: "wetness", label: "Wetness (Min)", min: 0, max: 1, step: 0.01 },

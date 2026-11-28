@@ -1358,7 +1358,7 @@ export class Renderer {
       movedSq < 0.25 &&
       Math.abs(turbidity - this.#panoTurbidity) < 0.01 &&
       Math.abs(overcast - this.#panoOvercast) < 0.01 &&
-      Math.abs(steps - this.#panoSteps) < 8 &&
+      steps === this.#panoSteps &&
       Math.abs(timeInfo.forestCoverage - this.#panoForestCoverage) < 0.01 &&
       Math.abs(timeInfo.seasonDay - this.#panoSeasonDay) < 0.5
     if (unchanged) return false

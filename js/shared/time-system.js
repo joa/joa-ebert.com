@@ -45,6 +45,8 @@ const cloudClumpScale = 320.0
 // Coverage raise at the cloud base so undersides follow the noise instead of a plane.
 const cloudBaseLift = 0.12
 const cloudShadowSteps = S.lowSpec ? 2 : 3
+// Fixed, never adaptive (see adaptive-quality.js); the range is barely visible.
+const mountainSteps = S.lowSpec ? 16 : 32
 const overcast = 0.01
 const forestCoverage = 0.6
 const depthOfField = 1.2
@@ -53,8 +55,8 @@ const dofFocusFar = 10000
 const dofBlurNear = 0.5
 const dofBlurFar = 10001
 const rainbowIntensity = 0.43
-const grassHeightFactor = 1.0
-const grassWidthFactor = 1.0
+const grassHeightFactor = 0.6
+const grassWidthFactor = 0.3
 const flowerSway = 0.6
 const flowerAlpha = 0.77
 const respiratoryRate = 12
@@ -723,7 +725,7 @@ export class TimeSystem {
     p.cloudClumping = L(kA.cloudClumping, kB.cloudClumping, cloudClumping)
     p.cloudClumpScale = L(kA.cloudClumpScale, kB.cloudClumpScale, cloudClumpScale)
     p.cloudBaseLift = L(kA.cloudBaseLift, kB.cloudBaseLift, cloudBaseLift)
-    p.mountainSteps = L(kA.mountainSteps, kB.mountainSteps, 64)
+    p.mountainSteps = L(kA.mountainSteps, kB.mountainSteps, mountainSteps)
     p.forestCoverage = L(kA.forestCoverage, kB.forestCoverage, forestCoverage)
     p.rain = L(kA.rain, kB.rain, rain)
     p.seasonDay = L(kA.seasonDay, kB.seasonDay, seasonDay)

@@ -28,6 +28,8 @@ export function buildIntro(sunPosition) {
         cloudTop: constVal(130),
         cloudCoverage: constVal(0.49),
         cloudSigmaE: constVal(0.09),
+        grassWidthFactor: constVal(1.0),
+        grassHeightFactor: constVal(1.0),
       },
     },
     {
@@ -82,6 +84,8 @@ export function buildIntro(sunPosition) {
         depthOfField: constVal(S.isMobile ? 0.0 : 1.1),
         cloudBase: constVal(70.0),
         cloudTop: { from: 100, to: 90.0 },
+        grassWidthFactor: constVal(0.3),
+        grassHeightFactor: constVal(0.6),
       },
     },
     /*{ // end of field time lapse
@@ -127,8 +131,8 @@ export function buildIntro(sunPosition) {
       timeOverrides: {
         lensFlareIntensity: { from: 2.0, to: 1.0 },
         depthOfField: S.isMobile ? constVal(0.0) : { from: 0.1, to: 1.34 },
-        grassHeightFactor: { from: 1.0, to: 0.25 },
-        grassWidthFactor: constVal(0.25),
+        grassHeightFactor: { from: 1.0, to: 0.125 },
+        grassWidthFactor: constVal(0.125),
         timeOfDay: { from: 12.0, to: 16.0 },
         cloudCoverage: { from: 1.0, to: 0.59 },
       },
@@ -149,6 +153,7 @@ export function buildIntro(sunPosition) {
       lookAt: [-10, 1, 10],
       timeOverrides: {
         rain: { from: 0.0, to: 1.0 },
+        wetness: { from: 0.0, to: 1.0 },
       },
     },
     {
@@ -158,8 +163,8 @@ export function buildIntro(sunPosition) {
       at: [0, 0.4, 0],
       lookAt: [-10, 1, 10],
       timeOverrides: {
-        grassWidthFactor: { from: 0.25, to: 1.0 },
-        grassHeightFactor: { from: 0.25, to: 1.0 },
+        grassWidthFactor: { from: 0.125, to: 0.3 },
+        grassHeightFactor: { from: 0.125, to: 0.6 },
       },
     }, // pause
     { type: PATH.STATIC, duration: 2, at: [0, 0.4, 0], lookAt: [-10, 1, 10] },
@@ -174,6 +179,7 @@ export function buildIntro(sunPosition) {
       fadeOut: true,
       timeOverrides: {
         lensFlareIntensity: null,
+        wetness: null,
         rain: constVal(0.0),
         timeOfDay: constVal(20.6),
         turbidity: constVal(2.28),
@@ -211,7 +217,8 @@ export function buildIntro(sunPosition) {
         godRayIntensity: null,
         godRayDecay: null,
         godRaySteps: null,
-
+        grassWidthFactor: constVal(1.0),
+        grassHeightFactor: constVal(1.0),
         dofFocusNear: constVal(1.0),
         dofBlurNear: constVal(0.5),
         dofFocusFar: { from: 2.5, to: 50 },
@@ -282,6 +289,8 @@ export function buildIntro(sunPosition) {
         fogHeightFalloff: { from: 0.5, to: 2.5 },
         fogIntensity: { from: 0.3, to: 0.9 },
         fogQuality: constVal(1.0),
+        grassWidthFactor: null,
+        grassHeightFactor: null,
       },
     },
     {

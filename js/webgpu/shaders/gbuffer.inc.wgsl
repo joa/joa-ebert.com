@@ -103,10 +103,12 @@ struct Material {
 fn materialFor(matID: u32, payload: vec2f) -> Material {
   let shininess = payload.x * 256.0;
   switch matID {
-    // Waxy blades bead water rather than soak it up.
-    case MAT_GRASS: { return Material(24.0, 0.0, 0.55, 0.28, 0.15, 0.22); }
+    // Blades bead water rather than soak it, but a wet sward still reads much
+    // darker and deeper green (water between blades traps light), so porosity
+    // stands in for that; the waxy film itself stays thin.
+    case MAT_GRASS: { return Material(24.0, 0.0, 0.55, 0.28, 0.55, 0.22); }
     case MAT_GROUND: { return Material(20.0, 0.0, 0.0, 0.09, 0.85, 0.8); }
-    case MAT_TEXT: { return Material(shininess, 0.5, 0.5, 0.9, 0.45, 0.8); }
+    case MAT_TEXT: { return Material(shininess, 0.5, 0.5, 0.9, 0.75, 0.8); }
     case MAT_BIKE: { return Material(shininess, 0.1, 0.0, payload.y, 0.0, 1.0); }
     case MAT_FLAG: { return Material(0.0, 0.2, 0.0, 0.0, 0.75, 0.15); }
     // Smooth event-mesh surfaces get proportionally more specular.

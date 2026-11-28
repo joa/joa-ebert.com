@@ -376,7 +376,10 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   // sky mirrored in its water film. Water's Schlick Fresnel (F0 = 0.02) keeps
   // it to grazing angles; reflections pointing at the ground see no sky.
   if (waterFilm > 0.0) {
-    let fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
+    // abs(): thin double-sided geometry (blades, tyres) stores normals facing
+    // away from the eye; clamping those to 0 would read as grazing and mirror the
+    // whole sky. The reflection direction is the same for either normal sign.
+    let fresnel = 0.02 + 0.98 * pow(1.0 - abs(dot(N, V)), 5.0);
     let R = reflect(-V, N);
     // skyColor is the clear-sky tint; a rain sky is mostly grey cloud base.
     let rainSky = mix(vec3f(skyLuma), lighting.skyColor, 0.35);
