@@ -51,9 +51,9 @@ const overcast = 0.01
 const forestCoverage = 0.6
 const depthOfField = 1.2
 const dofFocusNear = 1.0
-const dofFocusFar = 10000
+const dofFocusFar = 980
 const dofBlurNear = 0.5
-const dofBlurFar = 10001
+const dofBlurFar = 1055
 const rainbowIntensity = 0.43
 const grassHeightFactor = 0.6
 const grassWidthFactor = 0.3
@@ -579,12 +579,74 @@ const KEYFRAMES = [
   { ...HOUR_00, hour: 24 },
 ]
 
-// Keyframes are keyed by clock hour and tuned for summer, but the sun follows the
-// real date — on a November afternoon it sets by 16:30 while the keyframe ambient
-// is still near noon level, so lit grass glowed against a dusk sky. The skylight
-// a meadow receives is set by solar elevation, so the keyframe ambient is capped
-// by it: the moonlit night floor below nautical twilight, full sky well above the
-// horizon. Summer daytime keyframes sit below the cap; only twilight hours dim.
+// Keyframes are keyed by clock hour and were tuned around the summer solstice,
+// but the sun follows the real date: in November it sets by 16:30 and is 40°
+// below the horizon at 21:00, when the summer keyframes still paint twilight.
+// So twilight and night look up the keyframes by the sun instead of the clock —
+// the hour on the solstice when the sun stood at the same elevation on the same
+// (rising or setting) side. Below the solstice's shallowest midnight sun the
+// lookup holds at that deepest summer night. Well above the horizon the clock
+// hour takes over again, so winter middays keep the day keyframes.
+const KEYFRAME_REFERENCE_MONTH = 5 // June (0-based)
+const KEYFRAME_REFERENCE_DAY = 21
+const KEYFRAME_CLOCK_ELEVATION_DEG = 8 // at and above this the clock hour drives the keyframes
+
+// The solstice's elevation curve, split at solar noon into its rising and
+// setting branches, each monotonic so a binary search inverts it.
+function referenceSunBranches(year) {
+  const elevationAt = minute =>
+    solarElevationAzimuth(new Date(year, KEYFRAME_REFERENCE_MONTH, KEYFRAME_REFERENCE_DAY, 0, minute)).elevationDeg
+  let noonMin = 0
+  for (let m = 1; m < 24 * 60; m++) if (elevationAt(m) > elevationAt(noonMin)) noonMin = m
+  const branch = (fromMin, toMin) => {
+    const b = { hours: [], elevationsDeg: [] }
+    for (let m = fromMin; m <= toMin; m++) {
+      b.hours.push(m / 60)
+      b.elevationsDeg.push(elevationAt(m))
+    }
+    return b
+  }
+  return { rising: branch(noonMin - 720, noonMin), setting: branch(noonMin, noonMin + 720) }
+}
+
+const REFERENCE_SUN = referenceSunBranches(S.date.getFullYear())
+
+// Hour on the reference day at which the sun stood at elevationDeg on the given
+// branch, clamped to the branch's range. Hours may run past 0–24; callers wrap.
+function referenceHour(branch, elevationDeg) {
+  const { hours, elevationsDeg } = branch
+  const sign = elevationsDeg[elevationsDeg.length - 1] > elevationsDeg[0] ? 1 : -1
+  const key = i => sign * elevationsDeg[i]
+  const target = sign * elevationDeg
+  const last = hours.length - 1
+  if (target <= key(0)) return hours[0]
+  if (target >= key(last)) return hours[last]
+  let lo = 0
+  let hi = last
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (key(mid) <= target) lo = mid
+    else hi = mid
+  }
+  return lerp(hours[lo], hours[hi], (target - key(lo)) / (key(hi) - key(lo)))
+}
+
+const wrapHour = h => ((h % 24) + 24) % 24
+
+function keyframeHour(clockHour, elevationDeg, rising) {
+  if (elevationDeg >= KEYFRAME_CLOCK_ELEVATION_DEG) return clockHour
+  const solarHour = wrapHour(referenceHour(rising ? REFERENCE_SUN.rising : REFERENCE_SUN.setting, elevationDeg))
+  let toClock = clockHour - solarHour
+  if (toClock > 12) toClock -= 24
+  if (toClock < -12) toClock += 24
+  const clockWeight = smoothstep(Math.max(0, elevationDeg) / KEYFRAME_CLOCK_ELEVATION_DEG)
+  return wrapHour(solarHour + toClock * clockWeight)
+}
+
+// The keyframe ambient is also capped by solar elevation: a winter midday keeps
+// the clock's day keyframes while its sun is barely 15° up, and the skylight a
+// meadow receives follows the sun, not the hour — the moonlit night floor below
+// nautical twilight, full sky well above the horizon.
 const SKYLIGHT_NIGHT_AMBIENT = 0.16
 const SKYLIGHT_NIGHT_ELEVATION_DEG = -12
 const SKYLIGHT_FULL_ELEVATION_DEG = 30
@@ -786,6 +848,16 @@ export class TimeSystem {
     return p
   }
 
+  // Sun position for the scene clock, and the keyframe hour it implies.
+  #solarState() {
+    const clockHour = this.#actualTime
+    const solarDate = this.#overrideTime !== null ? dateForLocalHour(clockHour) : new Date()
+    const { elevationDeg, azimuthDeg } = solarElevationAzimuth(solarDate)
+    const minuteLater = new Date(solarDate.getTime() + 60000)
+    const rising = solarElevationAzimuth(minuteLater).elevationDeg > elevationDeg
+    return { elevationDeg, azimuthDeg, sceneHour: keyframeHour(clockHour, elevationDeg, rising) }
+  }
+
   get timeScale() {
     return this.#timeScale
   }
@@ -833,15 +905,14 @@ export class TimeSystem {
 
   get timeInfo() {
     const timeOfDay = this.#actualTime
+    const { elevationDeg, azimuthDeg, sceneHour } = this.#solarState()
     let period
 
-    if (timeOfDay >= 21 || timeOfDay < 5.5) period = PERIOD_NIGHT
-    else if (timeOfDay < 8) period = PERIOD_DAWN
-    else if (timeOfDay < 10 || (timeOfDay >= 18 && timeOfDay < 20)) period = PERIOD_GOLDEN
+    if (sceneHour >= 21 || sceneHour < 5.5) period = PERIOD_NIGHT
+    else if (sceneHour < 8) period = PERIOD_DAWN
+    else if (sceneHour < 10 || (sceneHour >= 18 && sceneHour < 20)) period = PERIOD_GOLDEN
     else period = PERIOD_DAY
 
-    const solarDate = this.#overrideTime !== null ? dateForLocalHour(timeOfDay) : new Date()
-    const { elevationDeg, azimuthDeg } = solarElevationAzimuth(solarDate)
     // sunPosition stays a fresh object — buildIntro() captures it across frames.
     const sunPosition = solarDirection(elevationDeg, azimuthDeg)
     const mx = -sunPosition.x
@@ -855,9 +926,10 @@ export class TimeSystem {
 
     // #lerpKeyframe rewrites every keyframed key of #info; derived fields and
     // overrides are layered on top afterwards.
-    const result = this.#lerpKeyframe(timeOfDay)
+    const result = this.#lerpKeyframe(sceneHour)
     result.period = period
     result.timeOfDay = timeOfDay
+    result.keyframeHour = sceneHour
     result.sunPosition = sunPosition
     result.moonPosition = moonPosition
     result.sunAboveHorizon = sunPosition.y > 0
@@ -875,7 +947,7 @@ export class TimeSystem {
   // afterwards — the camera animator calls this mid-frame while consumers are
   // still holding the current frame's timeInfo.
   rawParam(k) {
-    const raw = this.#lerpKeyframe(this.#actualTime)[k]
+    const raw = this.#lerpKeyframe(this.#solarState().sceneHour)[k]
     for (const key in this.#overrides) this.#info[key] = this.#overrides[key]
     return raw
   }

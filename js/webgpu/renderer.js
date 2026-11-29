@@ -1786,7 +1786,7 @@ export class Renderer {
     ctx.primaryLightDir.z = dir[2]
     ctx.primaryLightStrength = blend + inv * 0.15
 
-    const night = nightFactor(timeInfo.timeOfDay)
+    const night = nightFactor(timeInfo.keyframeHour)
     this.#updateWetness(ctx, timeInfo)
     const { insects } = ctx.season
     ctx.fireflyFactor = night * timeInfo.fireflyIntensity * insects

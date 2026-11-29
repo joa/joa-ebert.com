@@ -50,7 +50,7 @@ export class FireworksSystem {
 
   update(dtS, timeInfo) {
     const dt = Math.min(dtS, 0.033)
-    const isNight = timeInfo.timeOfDay > 20 || timeInfo.timeOfDay < 5
+    const isNight = timeInfo.keyframeHour > 20 || timeInfo.keyframeHour < 5
 
     this.#updateRockets(dt)
     this.#updateSparkles(dt)
