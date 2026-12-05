@@ -145,9 +145,18 @@ class App {
       }
 
       try {
-        const { Renderer } = await import("./webgpu/renderer.js")
+        const [{ Renderer }, intro] = await Promise.all([
+          import("./webgpu/renderer.js"),
+          skipIntro ? null : import("./shared/intro.js"),
+        ])
         const r = new Renderer(canvas, mode, opts)
         await r.init()
+        // Start the intro before the spinner goes, so no idle frame flashes
+        // ahead of its fade from black.
+        if (intro) {
+          localStorage.setItem("skipIntro", true)
+          r.cameraAnimator.play(intro.buildIntro(r.introOptions))
+        }
         dismissSpinner()
         return r
       } catch (error) {
@@ -167,23 +176,6 @@ class App {
         if (r) opts.controlsUI.captureCallback = () => r.requestCapture()
       })
     }
-
-    if (!skipIntro) {
-      this.initAnimation()
-    }
-  }
-
-  initAnimation() {
-    this.#webGPU?.then(async x => {
-      if (!x) {
-        return
-      }
-      const { buildIntro } = await import("./shared/intro.js")
-      const a = x.cameraAnimator
-      const ctx = x.ctx
-      localStorage.setItem("skipIntro", true)
-      a.play(buildIntro(ctx.primaryLightDir))
-    })
   }
 
   destroy() {

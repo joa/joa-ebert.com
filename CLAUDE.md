@@ -84,7 +84,7 @@ WGSL shaders live in `js/webgpu/shaders/` and are bundled via the `wgslShaderBun
 | Module                | Purpose                                                                                                       |
 | --------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `camera.js`           | Quaternion-based camera with yaw/pitch/roll and touch support                                                 |
-| `camera-animator.js`  | Keyframe-driven camera animation (`CameraAnimator`, `PATH`)                                                   |
+| `camera-animator.js`  | Cinematic shot player (`CameraAnimator`): dolly + aim, parameter specs, fade and frozen-frame dissolve        |
 | `time-system.js`      | Day/night cycle, keyframe lerp, per-property overrides, scroll-wheel scrub                                    |
 | `wind-system.js`      | Wind direction/strength animation, uniform data for shaders                                                   |
 | `effects.js`          | CPU-side rain, particle, and firefly simulation (`EffectsSystem`)                                             |
@@ -97,7 +97,7 @@ WGSL shaders live in `js/webgpu/shaders/` and are bundled via the `wgslShaderBun
 | `settings.js`         | Static device/feature detection (`S.isMobile`, `S.model`, etc.)                                               |
 | `math-utils.js`       | Matrix math, quaternion ops, `smoothstep`, `normalize`, etc.                                                  |
 | `glb-loader.js`       | Minimal GLB/glTF mesh loader (positions, normals, indices)                                                    |
-| `intro.js`            | `buildIntro()` — constructs the opening camera animation keyframes                                            |
+| `intro.js`            | `buildIntro()` — "First Light" opening shot list, with a sun-elevation → clock-hour solver                    |
 
 **Content (blog, pages)** is managed by Hugo (`content/`, `layouts/`). The dev server runs Hugo and Vite concurrently; the production build runs `vite build && hugo --minify`.
 

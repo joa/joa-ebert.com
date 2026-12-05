@@ -53,6 +53,7 @@ const PARAMS = [
   { key: "grainStrength", label: "Film Grain Strength", min: 0, max: 0.3, step: 0.001 },
   { key: "vignetteStrength", label: "Vignette Strength", min: 0, max: 1, step: 0.01 },
   { key: "ssaoIntensity", label: "SSAO Intensity", min: 0, max: 1, step: 0.01 },
+  { key: "lensZoom", label: "Lens Zoom", min: 1, max: 5, step: 0.01 },
   { key: "depthOfField", label: "DoF Strength", min: 0, max: 8, step: 0.01 },
   { key: "dofFocusNear", label: "DoF Focus Near", min: 0.1, max: 50, step: 0.1 },
   { key: "dofFocusFar", label: "DoF Focus Far", min: 0.1, max: 10000, step: 1 },
@@ -189,8 +190,9 @@ export class ControlsUI {
     return this.#debugMode
   }
 
-  addAnimator(animator) {
-    this.#animators.push(animator)
+  // introOptions() supplies buildIntro's scene facts (terrain, festive lights).
+  addAnimator(animator, introOptions) {
+    this.#animators.push({ animator, introOptions })
   }
 
   toggle() {
@@ -291,8 +293,7 @@ export class ControlsUI {
 
   #playAnimation() {
     if (!this.#animators.length) return
-    const { sunPosition } = this.#timeSystem.timeInfo
-    this.#animators.forEach(animator => animator.play(buildIntro(sunPosition)))
+    this.#animators.forEach(({ animator, introOptions }) => animator.play(buildIntro(introOptions())))
   }
 
   #appendBtn(text, handler, marginTop = "6px") {

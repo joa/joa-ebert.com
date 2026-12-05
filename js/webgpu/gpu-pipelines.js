@@ -66,7 +66,7 @@ const PASS_ENTRIES = {
   godrays: [uniform(F), tex2d(F), texDepth(F), texDepth(F), tex2d(F), samp(F), sampCompare(F)],
   dofCoc: [uniform(F), tex2d(F), texDepth(F), tex2d(F), samp(F), tex2d(F)],
   dofBlur: [uniform(F), tex2d(F), samp(F)],
-  // scene, depth, bloom, god rays, ao, gAlbedo, fog uniform, noise, dof
+  // scene, depth, bloom, god rays, ao, gAlbedo, fog uniform, noise, dof, dissolve hold frame
   postprocess: [
     uniform(F),
     tex2d(F),
@@ -84,6 +84,7 @@ const PASS_ENTRIES = {
     uniform(F),
     tex3d(F),
     samp(F),
+    tex2d(F),
     tex2d(F),
   ],
 }

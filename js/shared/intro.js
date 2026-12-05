@@ -1,344 +1,215 @@
 // Intro Animation
 // ###############
 //
-// Builds the opening camera animation keyframe sequence. Called once on first
-// visit; the sequence is passed to CameraAnimator.play().
+// "First Light": one unbroken winter dawn, played once on the first visit.
+//
+//   1  Frost       blue hour, macro in the grass; the name is bokeh until a rack
+//                  focus and a slow boom lift it into view
+//   2  The Name    long-lens frontal truck over the ground fog
+//   3  First Light the sun rises along the row of letters and crests the "M"
+//   4  The Bike    quiet detail
+//   5  Now         wide master; the day runs to the visitor's hour and weather
+//                  and the camera settles into the resting view
+//
+// Long lenses, shallow focus, slow motivated moves and dissolves instead of
+// cuts are what keep it reading as photographed rather than game footage.
+// Times are given as sun elevations, solved to clock hours for the visitor's
+// date and timezone, so the light is the same in any season.
 
 import S from "./settings.js"
-import { PATH } from "./camera-animator.js"
+import { solarElevationAzimuth, dateForLocalHour } from "./solar.js"
 
-export function buildIntro(sunPosition) {
-  const constVal = x => ({ from: x, to: x })
-  const { x, y, z } = sunPosition
-  const [tx, ty, tz] = [0, 0.6, 10.0]
-  return [
-    {
-      // inside r
-      type: PATH.LINEAR_QUAT,
-      duration: 3,
-      from: [-12.76, 2.03, 5.86, -0.43 * Math.PI, 0.0 * Math.PI, 0.0 * Math.PI],
-      to: [-12.76, 2.03, 5.86, -0.43 * Math.PI, 0.0 * Math.PI, 0.0 * Math.PI],
-      fixedHeight: true,
-      fadeIn: true,
-      fadeOut: true,
-      timeOverrides: {
-        timeOfDay: constVal(17.5),
-        rain: constVal(0.0),
-        cloudBase: constVal(70),
-        cloudTop: constVal(130),
-        cloudCoverage: constVal(0.49),
-        cloudSigmaE: constVal(0.09),
-        grassWidthFactor: constVal(1.0),
-        grassHeightFactor: constVal(1.0),
-      },
+const DEG_TO_RAD = Math.PI / 180
+const DESKTOP_FOV_DEG = 90
+const HOURS_PER_SCAN_STEP = 0.25
+const BISECTION_STEPS = 24
+
+// Middle of "JOA-EBERT", middle of the whole text, and the bike.
+const NAME_CENTER = [-7.65, 1.3, 7.51]
+const TEXT_CENTER = [-11.07, 2.4, 6.4]
+const BIKE = [-5.9, 1.35, 8.3]
+
+function sunAt(hour) {
+  return solarElevationAzimuth(dateForLocalHour(hour))
+}
+
+// Clock hour at which the rising sun reaches `elevationDeg`. Bisection between
+// the last scan sample below the target and the first one above it, on the
+// morning branch; clamps to solar noon when the sun never gets that high.
+function risingHourAt(elevationDeg) {
+  let noonHour = 12
+  let noonElevationDeg = -90
+  for (let hour = 0; hour <= 24; hour += HOURS_PER_SCAN_STEP) {
+    const { elevationDeg: e } = sunAt(hour)
+    if (e > noonElevationDeg) [noonHour, noonElevationDeg] = [hour, e]
+  }
+  if (noonElevationDeg <= elevationDeg) return noonHour
+
+  let below = noonHour
+  while (below > noonHour - 24 && sunAt(below).elevationDeg > elevationDeg) below -= HOURS_PER_SCAN_STEP
+  let above = noonHour
+  for (let i = 0; i < BISECTION_STEPS; i++) {
+    const mid = (below + above) / 2
+    if (sunAt(mid).elevationDeg < elevationDeg) below = mid
+    else above = mid
+  }
+  return (above + 24) % 24
+}
+
+function currentHour() {
+  const now = new Date()
+  return now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600
+}
+
+// A morning that crosses midnight on the visitor's clock (the sun is the
+// location's) must still run forward: 23.4 → 0.3 becomes 23.4 → 24.3.
+function forwardHours(fromHour, toHour) {
+  return { from: fromHour, to: toHour < fromHour ? toHour + 24 : toHour }
+}
+
+// The last shot runs the clock forward to now (through sunset when the visit is
+// in the evening), but steps back when now is only a little before the dawn.
+function hourToward(fromHour, toHour) {
+  const aheadHours = (((toHour - fromHour) % 24) + 24) % 24
+  return aheadHours > 21 ? fromHour + aheadHours - 24 : fromHour + aheadHours
+}
+
+// A portrait phone sees ~95° across at its 111° vertical lens, against ~75° for
+// the desktop header at 30°: scaling the zoom keeps the horizontal framing.
+const MOBILE_ZOOM_SCALE = 0.4
+
+// Lens zoom that turns the desktop field of view into `fovDeg` (vertical).
+function lens(fovDeg) {
+  const zoom = Math.tan((DESKTOP_FOV_DEG / 2) * DEG_TO_RAD) / Math.tan((fovDeg / 2) * DEG_TO_RAD)
+  return S.isMobile ? Math.max(1, zoom * MOBILE_ZOOM_SCALE) : zoom
+}
+const exposure = (from, to = from) => ({ from, to, relative: true })
+const focus = keys => (S.isMobile ? { depthOfField: 0 } : keys)
+
+const CLEAR_SKY = { cloudCoverage: 0, rain: 0, wetness: 0 }
+// Adaptive quality pauses while the intro plays; on phones these march counts
+// would otherwise run at their desktop defaults.
+const MOBILE_BUDGET = { godRaySteps: 32, fogSteps: 8 }
+
+// `groundAt(x, z)` is the terrain height, needed to land exactly where the
+// idle camera settles: y = idleY + ground / (2 − timeInertia) (the fixed point
+// of the two easing steps in Renderer.#updateCamera). `nameIsLit` says whether
+// festive lights hang on the text: their bokeh carries the opening, so without
+// them the rack focus comes earlier.
+export function buildIntro({ groundAt, nameIsLit }) {
+  const rack = nameIsLit ? { t0: 0.5, t1: 0.95 } : { t0: 0.3, t1: 0.8 }
+  const frostHour = risingHourAt(-6.5)
+  const detailHour = risingHourAt(9.8)
+  const sunRise = forwardHours(risingHourAt(1.4), risingHourAt(6.6))
+
+  const frost = {
+    durationSec: 9,
+    transition: { type: "fade", durationSec: 2.5 },
+    from: [-3.45, 0.6, -4.75],
+    to: [-3.8, 1.04, -4.95],
+    height: { from: 0.6, to: 1.04, t0: rack.t0 - 0.05, t1: 1, ease: "inOutCubic" },
+    target: { from: NAME_CENTER, to: [NAME_CENTER[0], 1.5, NAME_CENTER[2]] },
+    params: {
+      ...CLEAR_SKY,
+      timeOfDay: frostHour,
+      lensZoom: lens(30),
+      cgExposure: exposure(1.3),
+      ...focus({
+        depthOfField: { from: 4.5, to: 4, ...rack },
+        dofBlurNear: { from: 0.2, to: 1.2, ...rack, log: true },
+        dofFocusNear: { from: 0.5, to: 5, ...rack, log: true },
+        dofFocusFar: { from: 1.6, to: 10000, ...rack, log: true },
+        dofBlurFar: { from: 7, to: 10001, ...rack, log: true },
+      }),
     },
-    {
-      // inside o - timelapse
-      type: PATH.LINEAR_QUAT,
-      duration: 4,
-      from: [-2.33, 1.56, 8.8, -0.89 * Math.PI, 0.0 * Math.PI, 0.0 * Math.PI],
-      to: [-2.33, 1.56, 8.8, -0.89 * Math.PI, 0.0 * Math.PI, 0.0 * Math.PI],
-      fixedHeight: true,
-      rawT: true,
-      fadeIn: true,
-      fadeOut: true,
-      timeOverrides: {
-        timeOfDay: { from: 0.5, to: 19 },
-        dofBlurFar: { from: 1, to: 10001 },
-        dofFocusFar: { from: 0.1, to: 10000 },
-      },
+  }
+
+  const theName = {
+    durationSec: 8,
+    transition: { type: "dissolve", durationSec: 1.2 },
+    from: [-2.07, 1.72, -16.44],
+    to: [-5.39, 1.73, -15.93],
+    target: TEXT_CENTER,
+    simTimeScaleCap: 2,
+    params: {
+      ...CLEAR_SKY,
+      // Not past −3°: above that the long-lens sky turns a muddy brown.
+      timeOfDay: forwardHours(risingHourAt(-6), risingHourAt(-3.4)),
+      lensZoom: lens(30),
+      cgExposure: exposure(1.2, 1.25),
+      ...focus({ depthOfField: 2.5, dofBlurNear: 2, dofFocusNear: 9, dofFocusFar: null, dofBlurFar: null }),
     },
-    {
-      // over the text at night
-      type: PATH.LINEAR_QUAT,
-      duration: 10,
-      from: [4.74, 3.5, 11.53, -0.4 * Math.PI, -0.5 * Math.PI, 0.0],
-      to: [-26.65, 3.5, 1.23, -0.4 * Math.PI, -0.5 * Math.PI, 0.0],
-      fixedHeight: true,
-      rawT: true,
-      fadeIn: true,
-      fadeOut: true,
-      timeOverrides: {
-        timeOfDay: constVal(21.5),
-        rain: constVal(0.0),
-        depthOfField: constVal(0),
-      },
+  }
+
+  const firstLight = {
+    durationSec: 10,
+    transition: { type: "dissolve", durationSec: 1.5 },
+    ease: "outSine",
+    from: [-27.6, 1.89, -4.23],
+    to: [-26.3, 1.7, -3.5],
+    target: [-5.36, 2.6, 8.25],
+    simTimeScaleCap: 2,
+    params: {
+      ...CLEAR_SKY,
+      timeOfDay: sunRise,
+      lensZoom: lens(35),
+      cgExposure: exposure(1.6, 1.4),
+      cgSaturation: { from: 1.2, to: 1.14 },
+      godRayIntensity: { from: 3.3, to: 3.0 },
+      godRayDecay: { from: 0.99, to: 0.95 },
+      lensFlareIntensity: { from: 0.25, to: 0.8 },
+      ...focus({ depthOfField: 2.5, dofBlurNear: 1.5, dofFocusNear: 7 }),
     },
-    {
-      // timelapse move over the field
-      type: PATH.LINEAR_QUAT,
-      duration: 8,
-      from: [30, 1.0, 20, -2.0 * 2.73, -0.02, 0.0],
-      to: [-20, 1.0, 20, -1.73, -0.02, 0.0],
-      fixedHeight: true,
-      rawT: false,
-      fadeIn: true,
-      fadeOut: true,
-      timeOverrides: {
-        timeOfDay: { from: 5.9, to: 20.5 },
-        cloudCoverage: { from: 0.45, to: 0.5 },
-        cloudSteps: constVal(S.isMobile ? 12 : 16),
-        cloudShadowSteps: constVal(S.isMobile ? 1 : 2),
-        cloudDensity: { from: 0.4, to: 0.2 },
-        rain: constVal(0.0),
-        depthOfField: constVal(S.isMobile ? 0.0 : 1.1),
-        cloudBase: constVal(70.0),
-        cloudTop: { from: 100, to: 90.0 },
-        grassWidthFactor: constVal(0.3),
-        grassHeightFactor: constVal(0.6),
-      },
+  }
+
+  const theBike = {
+    durationSec: 6,
+    transition: { type: "dissolve", durationSec: 1 },
+    from: [-3.04, 1.35, 4.81],
+    to: [-3.95, 1.32, 4.7],
+    target: BIKE,
+    params: {
+      timeOfDay: detailHour,
+      lensZoom: lens(40),
+      cgExposure: null,
+      godRayIntensity: null,
+      godRayDecay: null,
+      lensFlareIntensity: null,
+      ...focus({ depthOfField: 3, dofBlurNear: 1, dofFocusNear: 3, dofFocusFar: { from: 7, to: 6 }, dofBlurFar: { from: 25, to: 22 } }), // prettier-ignore
     },
-    /*{ // end of field time lapse
-      type: PATH.STATIC,
-      duration: 1.0,
-      at: [-20, 1.0, 20],
-      fixedHeight: true,
-      fadeOut: true,
-      //rawT: true,
-      timeOfDay: { from: 20.5, to: 23.5 },
-    },*/
-    {
-      // looking up from grass to the sun
-      type: PATH.STATIC,
-      duration: 5,
-      at: [-20, 0.001, 20],
-      lookAt: [-1, 15, -1],
-      rawT: true,
-      timeOverrides: {
-        lensFlareIntensity: constVal(2.0),
-        depthOfField: constVal(S.isMobile ? 0 : 0.2),
-        grassWidthFactor: constVal(0.25),
-        grassHeightFactor: constVal(1.0),
-        godRaySteps: constVal(S.isMobile ? 32 : 64),
-        cloudSteps: constVal(S.isMobile ? 8 : 12),
-        cloudShadowSteps: constVal(S.isMobile ? 2 : 3),
-        cloudBase: null,
-        cloudTop: null,
-        fogSteps: constVal(S.isMobile ? 4 : 8),
-        rain: constVal(0.0),
-        cloudCoverage: constVal(1.0),
-        timeOfDay: constVal(12.0),
-      },
+  }
+
+  const [restX, , restZ] = S.initPos
+  const restY = S.idleY + groundAt(restX, restZ) / (2 - S.timeInertia)
+  const now = {
+    durationSec: 10,
+    transition: { type: "dissolve", durationSec: 1.2 },
+    from: [-2.32, 1.47, -10.37],
+    to: [restX, restY, restZ],
+    lookDir: { from: [-5, 1.5, 10], to: S.initLookAt },
+    params: {
+      timeOfDay: { from: detailHour, to: hourToward(detailHour, currentHour()), t0: 0.1, t1: 0.9, ease: "inOutSine" },
+      rain: { from: 0, to: "live", t0: 0.5 },
+      wetness: { from: 0, to: "live", t0: 0.5 },
+      // Mobile skips the bike shot, so every intro look is released here too.
+      lensZoom: null,
+      cloudCoverage: null,
+      cgExposure: null,
+      cgSaturation: null,
+      godRayIntensity: null,
+      godRayDecay: null,
+      lensFlareIntensity: null,
+      depthOfField: null,
+      dofBlurNear: null,
+      dofFocusNear: null,
+      dofFocusFar: null,
+      dofBlurFar: null,
     },
-    {
-      // move in front of text
-      type: PATH.LINEAR_LOOKAT,
-      duration: 3,
-      from: [-20, 0.001, 20],
-      to: [0, 0.4, 0],
-      startLookAt: [-1, 15, -1],
-      endLookAt: [-10, 1, 10],
-      timeOverrides: {
-        lensFlareIntensity: { from: 2.0, to: 1.0 },
-        depthOfField: S.isMobile ? constVal(0.0) : { from: 0.1, to: 1.34 },
-        grassHeightFactor: { from: 1.0, to: 0.125 },
-        grassWidthFactor: constVal(0.125),
-        timeOfDay: { from: 12.0, to: 16.0 },
-        cloudCoverage: { from: 1.0, to: 0.59 },
-      },
-    },
-    {
-      // look at text
-      type: PATH.STATIC,
-      duration: 0.5,
-      at: [0, 0.4, 0],
-      lookAt: [-10, 1, 10],
-    },
-    {
-      // make it rain
-      type: PATH.LINEAR_POS,
-      duration: 0.5,
-      from: [0, 0.4, 0],
-      to: [0, 0.4, 0],
-      lookAt: [-10, 1, 10],
-      timeOverrides: {
-        rain: { from: 0.0, to: 1.0 },
-        wetness: { from: 0.0, to: 1.0 },
-      },
-    },
-    {
-      // watch grass grow
-      type: PATH.STATIC,
-      duration: 4,
-      at: [0, 0.4, 0],
-      lookAt: [-10, 1, 10],
-      timeOverrides: {
-        grassWidthFactor: { from: 0.125, to: 0.3 },
-        grassHeightFactor: { from: 0.125, to: 0.6 },
-      },
-    }, // pause
-    { type: PATH.STATIC, duration: 2, at: [0, 0.4, 0], lookAt: [-10, 1, 10] },
-    {
-      // cinematic shot
-      type: PATH.LINEAR_QUAT,
-      duration: 6,
-      from: [0.81, 0.94, 7.93, -0.55 * Math.PI, 0.0 * Math.PI, 0.0 * Math.PI],
-      to: [0.81, 0.94, 7.93, -0.55 * Math.PI, 0.0 * Math.PI, 0.0 * Math.PI],
-      fixedHeight: true,
-      fadeIn: true,
-      fadeOut: true,
-      timeOverrides: {
-        lensFlareIntensity: null,
-        wetness: null,
-        rain: constVal(0.0),
-        timeOfDay: constVal(20.6),
-        turbidity: constVal(2.28),
-        overcast: constVal(0.21),
-        cloudBase: constVal(44),
-        cloudTop: constVal(79),
-        cloudCoverage: constVal(0.45),
-        cloudDensity: constVal(0.03),
-        cloudSteps: constVal(6),
-        godRayIntensity: constVal(3.3),
-        godRayDecay: constVal(0.84),
-        godRaySteps: constVal(64),
-        dofFocusNear: constVal(2.5),
-        dofBlurNear: constVal(0.5),
-        dofFocusFar: constVal(500),
-        dofBlurFar: constVal(600),
-      },
-    },
-    {
-      // fly through th e text
-      type: PATH.LINEAR_QUAT,
-      duration: 8.0,
-      from: [tx - 4.5, 1.0, 20, 0.0 * Math.PI, 0, -0.25],
-      to: [tx - 32.5, 1.5, -20, -1.5 * Math.PI, 0, 0.125],
-      fadeIn: true,
-      fadeOut: true,
-      fixedHeight: true,
-      timeOverrides: {
-        turbidity: null,
-        overcast: null,
-        cloudBase: null,
-        cloudTop: null,
-        cloudDensity: null,
-        cloudSteps: null,
-        godRayIntensity: null,
-        godRayDecay: null,
-        godRaySteps: null,
-        grassWidthFactor: constVal(1.0),
-        grassHeightFactor: constVal(1.0),
-        dofFocusNear: constVal(1.0),
-        dofBlurNear: constVal(0.5),
-        dofFocusFar: { from: 2.5, to: 50 },
-        dofBlurFar: { from: 4.0, to: 101 },
-        depthOfField: { from: 1.0, to: 0.5 },
-        timeOfDay: constVal(6.5),
-        cloudCoverage: constVal(0.59),
-        rain: constVal(0.0),
-      },
-    },
-    {
-      // sunrise
-      type: PATH.LINEAR_QUAT,
-      duration: 10.0,
-      from: [0.14, 0.84, 9.36, -0.61 * Math.PI, 0.21 * Math.PI, -2.0 * Math.PI],
-      to: [-20.74, 1.0, -0.05, -1.23 * Math.PI, 0.05 * Math.PI, -0.0 * Math.PI],
-      fadeIn: true,
-      timeOverrides: {
-        overcast: constVal(0.21),
-        dofBlurFar: constVal(10001),
-        dofFocusFar: constVal(10000),
-        depthOfField: constVal(S.isMobile ? 0.0 : 1.34),
-        cloudBase: { from: 70, to: 60 },
-        cloudTop: { from: 80, to: 100 },
-        cloudCoverage: { from: 0.59, to: 0.41 },
-        godRayIntensity: constVal(3.9),
-        godRayDecay: { from: 0.99, to: 0.75 },
-        timeOfDay: constVal(3),
-      },
-    },
-    {
-      // watch the sun rise
-      type: PATH.STATIC,
-      duration: 4.0,
-      at: [tx - 20.74, 1.0, -0.05],
-      timeOverrides: {
-        timeOfDay: { from: 3, to: 8 },
-      },
-    },
-    {
-      // watch the sun rise - pause
-      type: PATH.STATIC,
-      fadeOut: true,
-      duration: 1.0,
-      at: [tx - 20.74, 1.0, -0.05],
-    },
-    {
-      type: PATH.ORBIT,
-      duration: 10.0,
-      center: [tx - 10, ty, tz],
-      distance: 8,
-      fadeIn: true,
-      rawT: true,
-      fixedHeight: true,
-      startElevation: Math.PI * 0.02,
-      endElevation: Math.PI * 0.06,
-      startAngle: -Math.PI * 0.125,
-      endAngle: Math.PI * 0.4,
-      fixedHeight: true,
-      timeOverrides: {
-        overcast: null,
-        fogSteps: constVal(S.isMobile ? 12 : 16),
-        godRayIntensity: constVal(0.0),
-        godRayDecay: constVal(0.0),
-        timeOfDay: constVal(23),
-        cloudCoverage: constVal(1.0),
-        fogDensity: { from: 0.0, to: 0.24 },
-        fogHeightFalloff: { from: 0.5, to: 2.5 },
-        fogIntensity: { from: 0.3, to: 0.9 },
-        fogQuality: constVal(1.0),
-        grassWidthFactor: null,
-        grassHeightFactor: null,
-      },
-    },
-    {
-      type: PATH.ORBIT,
-      duration: 10.0,
-      center: [tx - 10, ty, tz],
-      distance: 12,
-      startElevation: Math.PI * 0.03,
-      endElevation: Math.PI * 0.02,
-      startAngle: Math.PI * 0.25,
-      endAngle: -Math.PI * 0.125,
-      rawT: true,
-      fixedHeight: true,
-      fadeOut: true,
-      timeOverrides: {
-        timeOfDay: constVal(3),
-        fogDensity: constVal(0.6),
-        fogIntensity: constVal(1.5),
-        fogHeightFalloff: constVal(0.5),
-        windStrength: constVal(0.5),
-        fogSteps: constVal(S.isMobile ? 16 : 32),
-      },
-    },
-    {
-      type: PATH.STATIC,
-      duration: 3,
-      at: [0, 0.45, 0],
-      lookAt: [x, y, z],
-      fadeOut: true,
-      timeOverrides: {
-        fogSteps: constVal(S.isMobile ? 12 : 16),
-        fogHeightFalloff: constVal(0.3),
-        fogIntensity: constVal(0.2),
-        depthOfField: constVal(2.0),
-        dewAmount: constVal(1.0),
-        windStrength: null,
-        time: { from: 3, to: 5 },
-      },
-    },
-    {
-      type: PATH.LINEAR_LOOKAT,
-      duration: 4,
-      from: [0, 0.4, 0],
-      to: S.initPos,
-      fadeIn: true,
-      startLookAt: [x, y, z],
-      endLookAt: S.initLookAt,
-      timeOverrides: "reset",
-    },
-  ]
+  }
+
+  // Mobile keeps the three wide shots: the macro and detail shots need the long
+  // lens and depth of field that phones do without.
+  if (!S.isMobile) return [frost, theName, firstLight, theBike, now]
+  const withBudget = shot => ({ ...shot, params: { ...MOBILE_BUDGET, ...shot.params } })
+  return [{ ...theName, transition: frost.transition }, firstLight, now].map(withBudget)
 }

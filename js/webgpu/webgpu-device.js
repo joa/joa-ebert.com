@@ -57,6 +57,8 @@ export class WebGPUDevice {
       device: this.device,
       format: this.presentationFormat,
       alphaMode: "opaque",
+      // COPY_SRC lets the intro freeze a presented frame for its dissolves.
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
     })
 
     this.#createSamplers()

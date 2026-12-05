@@ -311,9 +311,11 @@
 //   bikeParams:          vec4f,             // offset 112: x count, y glow, z flare
 //   bikePos:             array<vec4f, 2>,   // offset 128: xyz world position per lamp
 //   bikeColor:           array<vec4f, 2>,   // offset 160: rgb radiant colour per lamp
+//   fade:                f32,               // offset 192: final multiply, 0 = black (intro fades)
+//   holdMix:             f32,               // offset 196: weight of the frozen dissolve frame
 // }
-// Struct 192 bytes, buffer 256. Textures: scene, depth, bloom, godRay, ssao,
-// gAlbedo, 3D noise, dofBlur + samplers, plus the fog uniform at binding 13.
+// Struct 208 bytes, buffer 256. Textures: scene, depth, bloom, godRay, ssao,
+// gAlbedo, 3D noise, dofBlur, hold frame + samplers, plus the fog uniform at binding 13.
 
 // Cloud shadow bake (its own group 0 — the bake runs before frame uniforms bind)
 // struct CloudShadowBakeUniforms {

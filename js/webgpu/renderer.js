@@ -14,9 +14,8 @@ import { Camera } from "../shared/camera.js"
 import { BoidsSystem } from "../shared/boids-system.js"
 import { EffectsSystem } from "../shared/effects.js"
 import { AdaptiveQuality } from "../shared/adaptive-quality.js"
-import { CameraAnimator, PATH } from "../shared/camera-animator.js"
+import { CameraAnimator } from "../shared/camera-animator.js"
 import { computeAtmosphereSkyColorInto, preethamPrecomputeInto } from "../shared/atmo.js"
-export { PATH }
 import {
   perspectiveMatrixWebGPU,
   invertMatrix4,
@@ -250,6 +249,9 @@ export class Renderer {
   #lightingFrame = 0
   #ssaoFrame = 0
   #appliedRenderScale = 1
+  #appliedLensZoom = 1
+  // Frozen presented frame an intro dissolve mixes out; 1×1 when idle.
+  #holdFrame = null
   #cloudShadowFrame = 0
   // Mountain panorama bake inputs at the last bake, plus a frame cooldown.
   #panoSun = new Float32Array(3)
@@ -464,6 +466,7 @@ export class Renderer {
     this.#geo.bee = initBeeBuffers(gpu, this.effectsSystem)
 
     this.#renderTargets = createRenderTargets(gpu, ctx.width, ctx.height)
+    this.#createHoldFrame(1, 1)
     this.#createScreenBindGroups()
     this.#clearPostProcessTargets()
 
@@ -482,10 +485,9 @@ export class Renderer {
     this.cameraAnimator = new CameraAnimator(
       this.camera,
       () => this.#grassTileWorker.dispatch(this.#geo.grass, ctx.cameraPosition),
-      (x, z) => this.#sampleGround(x, z),
       this.timeSystem
     )
-    this.controlsUI?.addAnimator(this.cameraAnimator)
+    this.controlsUI?.addAnimator(this.cameraAnimator, () => this.introOptions)
 
     new IntersectionObserver(entries => {
       this.#visible = entries[0].isIntersecting
@@ -639,6 +641,7 @@ export class Renderer {
       this.#tex.noise.view,
       gpu.linearRepeat,
       rt.dofBlur.view,
+      this.#holdFrame.view,
     ])
   }
 
@@ -663,13 +666,10 @@ export class Renderer {
     const ctx = this.#ctx
     ctx.width = Math.max(1, Math.round(canvas.width * this.#appliedRenderScale))
     ctx.height = Math.max(1, Math.round(canvas.height * this.#appliedRenderScale))
-    const fovRad = (this.#mode === "full" ? FOV_FULL_DEG : FOV_COMPACT_DEG) * DEG_TO_RAD
-    ctx.fov = fovRad
     // Aspect from the canvas, not the rounded render size, so the projection is
     // identical at every scale and a scale change cannot shift the framing.
     ctx.aspect = canvas.width / canvas.height
-    ctx.projectionMatrix = perspectiveMatrixWebGPU(fovRad, ctx.aspect, NEAR, FAR)
-    ctx.invProjectionMatrix = invertMatrix4(ctx.projectionMatrix)
+    this.#updateProjection()
 
     ctx.depthTexture?.destroy()
     ctx.depthTexture = this.#gpu.createDepthTexture(ctx.width, ctx.height, "depth24plus")
@@ -682,6 +682,39 @@ export class Renderer {
       this.#createScreenBindGroups()
       this.#clearPostProcessTargets()
     }
+  }
+
+  // lensZoom narrows the field of view like a longer focal length: zoom 2 halves
+  // tan(fov/2), so it is resolution- and mode-independent.
+  #updateProjection() {
+    const ctx = this.#ctx
+    const baseFovRad = (this.#mode === "full" ? FOV_FULL_DEG : FOV_COMPACT_DEG) * DEG_TO_RAD
+    ctx.fov = 2 * Math.atan(Math.tan(baseFovRad / 2) / this.#appliedLensZoom)
+    ctx.projectionMatrix = perspectiveMatrixWebGPU(ctx.fov, ctx.aspect, NEAR, FAR)
+    ctx.invProjectionMatrix = invertMatrix4(ctx.projectionMatrix)
+  }
+
+  #createHoldFrame(width, height) {
+    this.#holdFrame?.texture.destroy()
+    const texture = this.#ctx.device.createTexture({
+      label: "dissolve hold frame",
+      size: [width, height],
+      format: this.#gpu.presentationFormat,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    })
+    this.#holdFrame = { texture, view: texture.createView(), width, height }
+  }
+
+  // Sizes the hold frame for the coming capture (canvas-sized while the intro
+  // plays, 1×1 otherwise) and rebinds post-process when it changes. Runs before
+  // encoding, so no recorded pass references a texture that is then replaced.
+  #prepareHoldFrame(capture) {
+    const canvas = this.canvas
+    const [width, height] = this.cameraAnimator?.isActive ? [canvas.width, canvas.height] : [1, 1]
+    if (!capture && width > 1) return
+    if (this.#holdFrame.width === width && this.#holdFrame.height === height) return
+    this.#createHoldFrame(width, height)
+    this.#createScreenBindGroups()
   }
 
   // Clear post-process input textures once at init/resize so sampling reads a
@@ -869,6 +902,12 @@ export class Renderer {
 
   // Clamped to the heightmap edge like the ground shader's clamp sampler, so the
   // camera doesn't drop when it leaves the heightmap footprint.
+  // Scene facts buildIntro() frames its shots around.
+  get introOptions() {
+    const nameIsLit = this.#eventModules.some(mod => mod.id === "advent")
+    return { groundAt: (x, z) => this.#sampleGround(x, z), nameIsLit }
+  }
+
   #sampleGround(x, z) {
     if (!this.#groundHeightmap.ready) return 0
     const clampWu = v => Math.max(-GROUND_HM_HALF_WU, Math.min(GROUND_HM_HALF_WU, v))
@@ -1241,6 +1280,12 @@ export class Renderer {
       f[c + 1] = color[1]
       f[c + 2] = color[2]
     }
+    const animator = this.cameraAnimator
+    const hold = this.#holdFrame
+    // A resize mid-dissolve leaves the frozen frame at the old size: drop it.
+    const holdFits = hold.width === this.canvas.width && hold.height === this.canvas.height
+    f[48] = animator?.fade ?? 1
+    f[49] = holdFits ? (animator?.holdMix ?? 0) : 0
     this.#uniforms.postprocess.write()
   }
 
@@ -1737,7 +1782,8 @@ export class Renderer {
     // When the day is fast-forwarded the scene clock outruns real time; the CPU
     // sim systems integrate against this scaled delta so they keep pace with the
     // sun instead of crawling. Capped for integrator stability (MAX_SIM_TIME_SCALE).
-    ctx.simDeltaTime = ctx.deltaTime * Math.min(this.timeSystem.timeScale, MAX_SIM_TIME_SCALE)
+    const simTimeScaleCap = Math.min(MAX_SIM_TIME_SCALE, this.cameraAnimator?.simTimeScaleCap ?? Infinity)
+    ctx.simDeltaTime = ctx.deltaTime * Math.min(this.timeSystem.timeScale, simTimeScaleCap)
 
     let timeInfo = this.timeSystem.timeInfo
     if (!animating) {
@@ -1816,6 +1862,10 @@ export class Renderer {
 
     this.camera.update(ctx.deltaTime)
     this.cameraAnimator?.update(ctx.deltaTime * MS_TO_SEC)
+    if (timeInfo.lensZoom !== this.#appliedLensZoom) {
+      this.#appliedLensZoom = timeInfo.lensZoom
+      this.#updateProjection()
+    }
 
     this.#profiler?.cpuBegin("matrices")
     ctx.viewMatrix = this.camera.getViewMatrix(timeInfo)
@@ -1913,6 +1963,8 @@ export class Renderer {
   }
 
   #encodeFrame(ctx, timeInfo, canvasTexture) {
+    const captureHold = this.cameraAnimator?.consumeHoldRequest() ?? false
+    this.#prepareHoldFrame(captureHold)
     this.#profiler?.beginFrame()
     const encoder = ctx.device.createCommandEncoder()
     const scoped = (name, record) => withErrorScopes(ctx.device, name, record)
@@ -1943,6 +1995,12 @@ export class Renderer {
 
     if (this.#renderTargets && this.#bg.postprocess) {
       scoped("postprocess", () => this.#renderPostProcessPass(encoder, canvasTexture.createView()))
+      if (captureHold) {
+        encoder.copyTextureToTexture({ texture: canvasTexture }, { texture: this.#holdFrame.texture }, [
+          this.canvas.width,
+          this.canvas.height,
+        ])
+      }
     } else {
       // Fallback: clear to a sky-tinted color if post-process isn't ready.
       const sunY = Math.max(0, timeInfo.sunPosition.y)

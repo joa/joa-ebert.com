@@ -7,6 +7,25 @@ const RAD2DEG = 180 / Math.PI
 
 export const LOCATION_LAT = 52.0363289
 export const LOCATION_LNG = 8.482794
+const LOCATION_TIME_ZONE = "Europe/Berlin"
+
+// Hours to add to the visitor's clock to read the location's. The sun is the
+// location's, so the day keyframes must follow its clock too; 0 for visitors
+// in the location's timezone. Taken once per visit (a DST switch mid-visit is
+// at most an hour of keyframe drift).
+export const LOCATION_CLOCK_OFFSET_HOURS = clockOffsetHours(new Date())
+
+function clockOffsetHours(date) {
+  const format = new Intl.DateTimeFormat("en-GB", {
+    timeZone: LOCATION_TIME_ZONE,
+    hour: "numeric",
+    minute: "numeric",
+    hourCycle: "h23",
+  })
+  const part = type => Number(format.formatToParts(date).find(p => p.type === type).value)
+  const deltaHours = part("hour") + part("minute") / 60 - (date.getHours() + date.getMinutes() / 60)
+  return ((deltaHours + 36) % 24) - 12
+}
 
 export function solarElevationAzimuth(date) {
   const jd = date.getTime() / 86400000 + 2440587.5

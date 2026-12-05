@@ -37,6 +37,7 @@ export async function loadActiveModules(gpu, renderAPI) {
     active.map(async e => {
       const { default: EventClass } = await e.loader()
       const mod = new EventClass()
+      mod.id = e.id
       await mod.init(gpu, renderAPI)
       return mod
     })

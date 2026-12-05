@@ -218,11 +218,13 @@ export class Camera {
     const heart = Math.sin(TAU * heartRate * t)
     const sway = Math.sin(TAU * 0.07 * t) * 0.6 + Math.sin(TAU * 0.11 * t + 1.3) * 0.4
     const sway2 = Math.sin(TAU * 0.11 * t + 1.3)
+    // A long lens magnifies angular sway by its zoom; keep it the same on screen.
+    const angleScale = 1 / timeInfo.lensZoom
     return {
       dy: breath * 0.008 + heart * 0.0015,
       dx: sway * 0.003,
-      dpitch: breath * 0.0126,
-      droll: sway2 * 0.0119,
+      dpitch: breath * 0.0126 * angleScale,
+      droll: sway2 * 0.0119 * angleScale,
     }
   }
 

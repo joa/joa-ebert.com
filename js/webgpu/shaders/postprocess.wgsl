@@ -57,6 +57,8 @@ struct PostProcessUniforms {
   bikeParams: vec4f,        // x = light count, y = glow intensity, z = flare intensity
   bikePos: array<vec4f, 2>, // xyz = world position of each bike lamp
   bikeColor: array<vec4f, 2>, // rgb = radiant colour of each lamp
+  fade: f32,                // final multiply: 0 = black
+  holdMix: f32,             // weight of the frozen frame a dissolve mixes out
 }
 
 struct FogUniforms {
@@ -96,6 +98,8 @@ struct FogUniforms {
 @group(1) @binding(14) var ppNoiseTex: texture_3d<f32>;
 @group(1) @binding(15) var ppNoiseSampler: sampler;
 @group(1) @binding(16) var dofBlurTex: texture_2d<f32>;
+// Canvas-sized copy of a presented frame; 1×1 when no dissolve is running.
+@group(1) @binding(17) var holdTex: texture_2d<f32>;
 
 struct FullscreenVertexOutput {
   @builtin(position) position: vec4f,
@@ -740,5 +744,10 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   color += bikeLensFlare(uv);
   color += (ppRand(uv + fract(frame.time * 1.618)) - 0.5) * pp.grainStrength * (1.0 - luma * 0.5);
 
-  return vec4f(color, 1.0);
+  // Intro transitions: fade from black, then dissolve out of the frozen frame.
+  // The hold frame is already display-encoded, so the mix happens in that space,
+  // like an editor's cross dissolve.
+  let holdTexel = min(vec2u(input.position.xy), textureDimensions(holdTex) - vec2u(1u));
+  let hold = textureLoad(holdTex, holdTexel, 0).rgb;
+  return vec4f(mix(color * pp.fade, hold, pp.holdMix), 1.0);
 }

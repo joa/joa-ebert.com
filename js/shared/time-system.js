@@ -1,6 +1,6 @@
 import S from "./settings.js"
 import { lerp, smoothstep } from "./math-utils.js"
-import { solarElevationAzimuth, solarDirection, dateForLocalHour } from "./solar.js"
+import { solarElevationAzimuth, solarDirection, dateForLocalHour, LOCATION_CLOCK_OFFSET_HOURS } from "./solar.js"
 import { Prng } from "./prng.js"
 import { dayOfYear } from "./season.js"
 
@@ -774,6 +774,7 @@ export class TimeSystem {
     p.cgLift = cgLift
     p.windStrength = L(kA.windStrength, kB.windStrength)
     p.depthOfField = L(kA.depthOfField, kB.depthOfField, depthOfField)
+    p.lensZoom = L(kA.lensZoom, kB.lensZoom, 1)
     p.dofFocusNear = L(kA.dofFocusNear, kB.dofFocusNear, dofFocusNear)
     p.dofFocusFar = L(kA.dofFocusFar, kB.dofFocusFar, dofFocusFar)
     p.dofBlurNear = L(kA.dofBlurNear, kB.dofBlurNear, dofBlurNear)
@@ -861,7 +862,11 @@ export class TimeSystem {
     const { elevationDeg, azimuthDeg } = solarElevationAzimuth(solarDate)
     const minuteLater = new Date(solarDate.getTime() + 60000)
     const rising = solarElevationAzimuth(minuteLater).elevationDeg > elevationDeg
-    return { elevationDeg, azimuthDeg, sceneHour: keyframeHour(clockHour, elevationDeg, rising) }
+    return {
+      elevationDeg,
+      azimuthDeg,
+      sceneHour: keyframeHour(wrapHour(clockHour + LOCATION_CLOCK_OFFSET_HOURS), elevationDeg, rising),
+    }
   }
 
   get timeScale() {
@@ -919,7 +924,6 @@ export class TimeSystem {
     else if (sceneHour < 10 || (sceneHour >= 18 && sceneHour < 20)) period = PERIOD_GOLDEN
     else period = PERIOD_DAY
 
-    // sunPosition stays a fresh object — buildIntro() captures it across frames.
     const sunPosition = solarDirection(elevationDeg, azimuthDeg)
     const mx = -sunPosition.x
     const my = -sunPosition.y + 0.1

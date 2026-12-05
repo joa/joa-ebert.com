@@ -1,244 +1,265 @@
 // Camera Animator
 // ###############
 //
-// Keyframe-driven camera path playback. Supports LINEAR_POS, LINEAR_LOOKAT,
-// ORBIT, STATIC, and BEZIER_LOOKAT segment types, each with smoothstep ease-in/out.
-// Deceleration on stop() prevents abrupt cuts when pointer lock is acquired.
-// Segments may include timeOverrides to lerp time-system parameters alongside the path.
+// Plays a list of cinematic shots. A shot dollies the camera from `from` to `to`
+// (optionally bent through a quadratic Bézier `via`), aims it at a world point
+// `target` or along a slerp-like `lookDir`, and drives time-system parameters
+// alongside. Shots join with a fade from black or a dissolve: the renderer
+// freezes the outgoing shot's last presented frame and the animator mixes it out
+// over the incoming shot, which also hides everything a hard cut would expose
+// (grass refill, panorama rebake, SSAO history).
+//
+// Parameter specs (`params`, `target`, `height`):
+//   value                       held constant
+//   { from, to }                interpolated over the shot
+//   { ..., t0, t1, ease }       interpolated inside the window [t0, t1] of the shot
+//   { ..., log: true }          geometric interpolation, for focus distances that
+//                               span decades (1.6 → 10000 would otherwise snap)
+//   { ..., to: "live" }         ends on the live (keyframe) value
+//   { ..., relative: true }     multiplies the live value
+//   null                        hands the key back to the live value
+// `timeOfDay` takes hours; `to` may exceed 24 to run forward through midnight.
 
-import { lerp, smoothstep, smoothstep2, easeInOutQuad } from "./math-utils.js"
+import { lerp } from "./math-utils.js"
 
-export const PATH = {
-  LINEAR_POS: 1,
-  LINEAR_LOOKAT: 2,
-  ORBIT: 3,
-  STATIC: 4,
-  BEZIER_LOOKAT: 5,
-  LINEAR_QUAT: 6,
+export const EASE = {
+  linear: t => t,
+  inSine: t => 1 - Math.cos((t * Math.PI) / 2),
+  outSine: t => Math.sin((t * Math.PI) / 2),
+  inOutSine: t => 0.5 - 0.5 * Math.cos(Math.PI * t),
+  inOutCubic: t => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2),
 }
 
-const EASE_OUT_DURATION = 0.5
+// After stop() (the visitor grabs the camera) the intro's look eases back to
+// the live parameters instead of popping.
+const RELEASE_SEC = 0.6
+// A cut that moves the camera further than this rebuilds the grass tiles.
+const GRASS_REGEN_JUMP_WU = 1
+
+const clamp01 = x => Math.min(1, Math.max(0, x))
 
 function lerpValue(a, b, t) {
   if (typeof a === "number") return lerp(a, b, t)
-  if (Array.isArray(a)) return a.map((value, index) => lerp(value, b[index], t))
+  if (Array.isArray(a)) return a.map((value, i) => lerp(value, b[i], t))
   return { r: lerp(a.r, b.r, t), g: lerp(a.g, b.g, t), b: lerp(a.b, b.b, t) }
 }
 
-function cubicBezier(p0, p1, p2, p3, t) {
+function quadraticBezier(p0, p1, p2, t) {
   const mt = 1 - t
-  const mt2 = mt * mt
-  const t2 = t * t
-  return [
-    mt2 * mt * p0[0] + 3 * mt2 * t * p1[0] + 3 * mt * t2 * p2[0] + t2 * t * p3[0],
-    mt2 * mt * p0[1] + 3 * mt2 * t * p1[1] + 3 * mt * t2 * p2[1] + t2 * t * p3[1],
-    mt2 * mt * p0[2] + 3 * mt2 * t * p1[2] + 3 * mt * t2 * p2[2] + t2 * t * p3[2],
-  ]
+  return p0.map((v, i) => mt * mt * v + 2 * mt * t * p1[i] + t * t * p2[i])
+}
+
+const isSpec = spec => spec !== null && typeof spec === "object" && "from" in spec
+
+function specValue(spec, rawT, defaultEase) {
+  if (!isSpec(spec)) return spec
+  const { from, to, t0 = 0, t1 = 1, ease = defaultEase, log = false } = spec
+  const t = EASE[ease](clamp01((rawT - t0) / (t1 - t0)))
+  return log ? from * (to / from) ** t : lerpValue(from, to, t)
 }
 
 export class CameraAnimator {
   #camera
   #onGrassRegen
-  #heightAt
   #timeSystem
-  #segments = []
-  #segIndex = 0
-  #segElapsed = 0
+  #shots = []
+  #index = 0
+  #elapsedSec = 0
   #active = false
-  #stopping = false
-  #stopElapsed = 0
-  #stopSegElapsed = 0
-  #stopSeg = null
+  // The finished shot's last frame was presented; the next shot starts next frame.
+  #advancePending = false
+  #holdRequested = false
+  #holdMix = 0
+  #fade = 1
+  // Resolved params of the current shot ("live" / relative turned into numbers).
+  #params = {}
+  // Last value set per key, so stop() can release each one smoothly.
+  #lastValues = new Map()
+  #release = null
 
-  constructor(camera, onGrassRegen, heightAt, timeSystem = null) {
+  constructor(camera, onGrassRegen, timeSystem) {
     this.#camera = camera
     this.#onGrassRegen = onGrassRegen
-    this.#heightAt = heightAt
     this.#timeSystem = timeSystem
   }
 
   get isActive() {
-    return this.#active || this.#stopping
+    return this.#active || this.#release !== null
   }
 
-  play(segments) {
-    if (!segments || segments.length === 0) return
+  // 0 = black, 1 = full image.
+  get fade() {
+    return this.#fade
+  }
 
-    this.#segments = segments
+  // Weight of the frozen frame of the previous shot.
+  get holdMix() {
+    return this.#holdMix
+  }
+
+  // Close-ups cannot hide the sim systems racing with a time-lapse sun.
+  get simTimeScaleCap() {
+    return this.#active ? (this.#shots[this.#index].simTimeScaleCap ?? Infinity) : Infinity
+  }
+
+  // True once for the frame the renderer must copy into the hold texture.
+  consumeHoldRequest() {
+    const requested = this.#holdRequested
+    this.#holdRequested = false
+    return requested
+  }
+
+  play(shots) {
+    if (!shots?.length) return
+    this.#shots = shots
     this.#active = true
-    this.#stopping = false
-    this.#stopElapsed = 0
-
-    this.#startSegment(0)
+    this.#advancePending = false
+    this.#release = null
+    this.#lastValues.clear()
+    this.#startShot(0)
     this.#onGrassRegen()
   }
 
   stop() {
     if (!this.#active) return
-
-    this.#stopping = true
     this.#active = false
-    this.#stopElapsed = 0
-    this.#stopSeg = this.#segments[this.#segIndex]
-    this.#stopSegElapsed = this.#segElapsed
-  }
-
-  update(dt) {
-    if (!this.#active && !this.#stopping) return
-
-    if (this.#stopping) {
-      this.#stopElapsed += dt
-      const frac = Math.min(this.#stopElapsed / EASE_OUT_DURATION, 1)
-      if (frac >= 1) {
-        this.#stopping = false
-        return
-      }
-      const rate = (1 - frac) * (1 - frac)
-      this.#stopSegElapsed += dt * rate
-      const seg = this.#stopSeg
-      const rawT = Math.min(this.#stopSegElapsed / seg.duration, 1)
-      this.#applySegment(seg, seg.rawT ? rawT : easeInOutQuad(smoothstep(rawT)), rawT)
-      return
-    }
-
-    if (this.#camera.locked) {
-      this.stop()
-      return
-    }
-
-    this.#segElapsed += dt
-    const seg = this.#segments[this.#segIndex]
-    const rawT = Math.min(this.#segElapsed / seg.duration, 1)
-    this.#applySegment(seg, seg.rawT ? rawT : easeInOutQuad(smoothstep(rawT)), rawT)
-
-    if (this.#segElapsed >= seg.duration) {
-      const next = this.#segIndex + 1
-
-      if (next < this.#segments.length) {
-        this.#startSegment(next)
-      } else {
-        this.#active = false
-        this.#timeSystem.clearAllOverrides()
-      }
+    this.#holdRequested = false
+    const ts = this.#timeSystem
+    const keys = [...this.#lastValues.keys()].filter(key => typeof this.#lastValues.get(key) === "number")
+    this.#release = {
+      elapsedSec: 0,
+      fade: this.#fade,
+      holdMix: this.#holdMix,
+      from: keys.map(key => this.#lastValues.get(key)),
+      to: keys.map(key => ts.rawParam(key)),
+      keys,
     }
   }
 
-  #startSegment(idx) {
-    const [p0x, p0y, p0z] = this.#camera.position
+  update(dtSec) {
+    if (this.#release) return this.#updateRelease(dtSec)
+    if (!this.#active) return
+    if (this.#camera.locked || this.#camera.isTouching) return this.stop()
 
-    this.#segIndex = idx
-    this.#segElapsed = 0
-    this.#applySegment(this.#segments[idx], 0, 0)
+    if (this.#advancePending) {
+      this.#advancePending = false
+      this.#startShot(this.#index + 1)
+    }
 
-    const [p1x, p1y, p1z] = this.#camera.position
-    if (p0x !== p1x || p0y !== p1y || p0z !== p1z) {
-      this.#applySegment(this.#segments[idx], 0.5, 0.5)
+    this.#elapsedSec += dtSec
+    const shot = this.#shots[this.#index]
+    const rawT = Math.min(this.#elapsedSec / shot.durationSec, 1)
+    this.#apply(shot, rawT)
+
+    if (rawT < 1) return
+    if (this.#index + 1 < this.#shots.length) {
+      this.#advancePending = true
+      this.#holdRequested = this.#shots[this.#index + 1].transition?.type === "dissolve"
+    } else {
+      this.#finish()
+    }
+  }
+
+  #finish() {
+    this.#active = false
+    this.#fade = 1
+    this.#holdMix = 0
+    this.#timeSystem.clearAllOverrides()
+  }
+
+  #updateRelease(dtSec) {
+    const release = this.#release
+    release.elapsedSec += dtSec
+    const t = EASE.inOutSine(clamp01(release.elapsedSec / RELEASE_SEC))
+    this.#fade = lerp(release.fade, 1, t)
+    this.#holdMix = lerp(release.holdMix, 0, t)
+    release.keys.forEach((key, i) => this.#timeSystem.setOverride(key, lerp(release.from[i], release.to[i], t)))
+    if (t < 1) return
+    this.#release = null
+    this.#finish()
+  }
+
+  #startShot(index) {
+    const [x0, y0, z0] = this.#camera.position
+    this.#index = index
+    this.#elapsedSec = 0
+    const shot = this.#shots[index]
+    this.#params = this.#resolveParams(shot.params ?? {})
+    this.#apply(shot, 0)
+
+    const [x1, y1, z1] = this.#camera.position
+    if (Math.hypot(x1 - x0, y1 - y0, z1 - z0) > GRASS_REGEN_JUMP_WU) {
+      // Tiles are built around the midpoint so the whole dolly stays covered.
+      this.#apply(shot, 0.5)
       this.#onGrassRegen()
-      this.#applySegment(this.#segments[idx], 0, 0)
+      this.#apply(shot, 0)
     }
   }
 
-  #moveLinear(from, to, t) {
-    this.#camera.position[0] = lerp(from[0], to[0], t)
-    this.#camera.position[1] = lerp(from[1], to[1], t)
-    this.#camera.position[2] = lerp(from[2], to[2], t)
-  }
-
-  #applySegment(seg, t, rawT) {
-    const cam = this.#camera
-    switch (seg.type) {
-      case PATH.LINEAR_POS: {
-        this.#moveLinear(seg.from, seg.to, t)
-        if (t === 0 && seg.lookAt) this.#lookAt(seg.lookAt)
-        break
-      }
-      case PATH.LINEAR_LOOKAT: {
-        this.#moveLinear(seg.from, seg.to, t)
-        const lookAt = seg.startLookAt && seg.endLookAt ? lerpValue(seg.startLookAt, seg.endLookAt, t) : seg.lookAt
-        this.#lookAt(lookAt)
-        break
-      }
-      case PATH.ORBIT: {
-        const theta = lerp(seg.startAngle, seg.endAngle, t)
-        const startElev = seg.startElevation ?? seg.elevation ?? 0.2
-        const endElev = seg.endElevation ?? startElev
-        const startDist = seg.startDistance ?? seg.distance ?? 5
-        const endDist = seg.endDistance ?? startDist
-        cam.orbit(seg.center, lerp(startDist, endDist, t), theta, lerp(startElev, endElev, t))
-        break
-      }
-      case PATH.STATIC: {
-        cam.position[0] = seg.at[0]
-        cam.position[1] = seg.at[1]
-        cam.position[2] = seg.at[2]
-        if (seg.lookAt) this.#lookAt(seg.lookAt)
-        break
-      }
-      case PATH.BEZIER_LOOKAT: {
-        const pos = cubicBezier(seg.from, seg.cp1, seg.cp2, seg.to, t)
-        cam.position[0] = pos[0]
-        cam.position[1] = pos[1]
-        cam.position[2] = pos[2]
-        this.#lookAt(seg.lookAt)
-        break
-      }
-      case PATH.LINEAR_QUAT: {
-        this.#moveLinear(seg.from, seg.to, t)
-        cam.ypr(lerp(seg.from[3], seg.to[3], t), lerp(seg.from[4], seg.to[4], t), lerp(seg.from[5], seg.to[5], t))
-        break
-      }
-    }
-
-    if (!seg.fixedHeight) {
-      cam.position[1] += this.#heightAt(cam.position[0], cam.position[2])
-    }
-
-    this.#applyTimeOverrides(seg, t)
-
-    const f = 0.1
-    const expFade = (seg.fadeIn ? smoothstep2(0, f, rawT) : 1.0) - (seg.fadeOut ? smoothstep2(1.0 - f, 1.0, rawT) : 0.0)
-    const exp = expFade * this.#timeSystem.rawParam("cgExposure")
-    this.#timeSystem.setOverride("cgExposure", exp)
-  }
-
-  #applyTimeOverrides(seg, t) {
-    if (!seg.timeOverrides || !this.#timeSystem) return
-
-    if (seg.timeOverrides === "reset") {
-      this.#timeSystem.setOverrideTime(null)
-      this.#timeSystem.clearAllOverrides()
-      return
-    }
-
-    for (const key of Object.keys(seg.timeOverrides)) {
-      const value = seg.timeOverrides[key]
-      if (value === null) {
-        if (key === "timeOfDay") {
-          this.#timeSystem.setOverrideTime(null)
-        } else {
-          this.#timeSystem.clearOverride(key)
-        }
+  #resolveParams(params) {
+    const ts = this.#timeSystem
+    // Live values are read at the shot's own starting hour.
+    const startHour = specValue(params.timeOfDay ?? null, 0, "linear")
+    if (typeof startHour === "number") ts.setOverrideTime(startHour % 24)
+    const resolved = {}
+    for (const [key, spec] of Object.entries(params)) {
+      if (!isSpec(spec) || (spec.to !== "live" && !spec.relative)) {
+        resolved[key] = spec
         continue
       }
+      const live = ts.rawParam(key)
+      const scale = spec.relative ? live : 1
+      const to = spec.to === "live" ? live : spec.to * scale
+      resolved[key] = { ...spec, from: spec.from * scale, to }
+    }
+    return resolved
+  }
 
-      const { from, to } = value
+  #apply(shot, rawT) {
+    const ease = shot.ease ?? "inOutSine"
+    const t = EASE[ease](rawT)
+    const cam = this.#camera
 
-      if (key === "timeOfDay") {
-        let delta = (to - from) % 24
-        if (delta < 0) delta += 24
+    const pos = shot.via ? quadraticBezier(shot.from, shot.via, shot.to, t) : lerpValue(shot.from, shot.to, t)
+    if (shot.height !== undefined) pos[1] = specValue(shot.height, rawT, ease)
+    cam.position[0] = pos[0]
+    cam.position[1] = pos[1]
+    cam.position[2] = pos[2]
 
-        let value = from + delta * t
-        while (value < 0) value += 24
-        while (value >= 24) value -= 24
+    if (shot.target) {
+      const [tx, ty, tz] = specValue(shot.target, rawT, ease)
+      cam.lookAt({ x: tx - pos[0], y: ty - pos[1], z: tz - pos[2] })
+    } else {
+      const [dx, dy, dz] = specValue(shot.lookDir, rawT, ease)
+      cam.lookAt({ x: dx, y: dy, z: dz })
+    }
 
-        this.#timeSystem.setOverrideTime(value)
-      } else {
-        this.#timeSystem.setOverride(key, lerpValue(from, to, t))
+    this.#applyParams(rawT)
+    this.#applyTransition(shot.transition, rawT * shot.durationSec)
+  }
+
+  #applyParams(rawT) {
+    const ts = this.#timeSystem
+    for (const [key, spec] of Object.entries(this.#params)) {
+      if (spec === null) {
+        if (key === "timeOfDay") ts.setOverrideTime(null)
+        else ts.clearOverride(key)
+        this.#lastValues.delete(key)
+        continue
       }
+      const value = specValue(spec, rawT, "linear")
+      if (key === "timeOfDay") {
+        ts.setOverrideTime(((value % 24) + 24) % 24)
+        continue
+      }
+      ts.setOverride(key, value)
+      this.#lastValues.set(key, value)
     }
   }
 
-  #lookAt(target) {
-    this.#camera.lookAt({ x: target[0], y: target[1], z: target[2] })
+  #applyTransition(transition, elapsedSec) {
+    const progress = transition ? EASE.inOutSine(clamp01(elapsedSec / transition.durationSec)) : 1
+    this.#fade = transition?.type === "fade" ? progress : 1
+    this.#holdMix = transition?.type === "dissolve" ? 1 - progress : 0
   }
 }
