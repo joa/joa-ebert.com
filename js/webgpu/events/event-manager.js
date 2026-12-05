@@ -9,6 +9,11 @@ const EVENTS = [
     activeRanges: [{ month: 10, dayStart: 1, dayEnd: 7 }],
     loader: () => import("./german-unity-day/index.js"),
   },
+  {
+    id: "advent",
+    activeRanges: [{ month: 12, dayStart: 1, dayEnd: 26 }],
+    loader: () => import("./advent/index.js"),
+  },
   /*{
     id: "world-cup-2026",
     activeRanges: [

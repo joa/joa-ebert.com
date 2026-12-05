@@ -113,6 +113,12 @@ const PARAMS = [
   { key: "bikeLightGlow", label: "Bike Light Glow", min: 0, max: 3, step: 0.05 },
   { key: "bikeLightFlare", label: "Bike Light Flare", min: 0, max: 3, step: 0.05 },
   { key: "bikeLightBeam", label: "Bike Light Beam", min: 0, max: 4, step: 0.05 },
+  { key: "adventLightCast", label: "Advent Bulb Light", min: 0, max: 4, step: 0.05 },
+  { key: "adventLightRadius", label: "Advent Light Radius", min: 0.5, max: 8, step: 0.1 },
+  { key: "adventCandleLight", label: "Advent Candle Light", min: 0, max: 4, step: 0.05 },
+  { key: "adventBulbGlow", label: "Advent Bulb Glow", min: 0, max: 4, step: 0.05 },
+  { key: "adventFlameGlow", label: "Advent Flame Glow", min: 0, max: 4, step: 0.05 },
+  { key: "adventHalo", label: "Advent Halo", min: 0, max: 4, step: 0.05 },
 ]
 
 const DEBUG_MODES = [

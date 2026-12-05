@@ -845,6 +845,12 @@ export class TimeSystem {
     p.bikeLightGlow = L(kA.bikeLightGlow, kB.bikeLightGlow, 0.45)
     p.bikeLightFlare = L(kA.bikeLightFlare, kB.bikeLightFlare, 0.3)
     p.bikeLightBeam = L(kA.bikeLightBeam, kB.bikeLightBeam, 1.0)
+    p.adventLightCast = L(kA.adventLightCast, kB.adventLightCast, 1.0)
+    p.adventLightRadius = L(kA.adventLightRadius, kB.adventLightRadius, 2.6)
+    p.adventCandleLight = L(kA.adventCandleLight, kB.adventCandleLight, 1.0)
+    p.adventBulbGlow = L(kA.adventBulbGlow, kB.adventBulbGlow, 1.0)
+    p.adventFlameGlow = L(kA.adventFlameGlow, kB.adventFlameGlow, 1.0)
+    p.adventHalo = L(kA.adventHalo, kB.adventHalo, 1.0)
     return p
   }
 

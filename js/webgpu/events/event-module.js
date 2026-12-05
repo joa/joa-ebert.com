@@ -12,6 +12,8 @@
 //   gBufferFormats          ["rgba8unorm","rgba8unorm","rgba8unorm"]
 //   depthFormat             "depth24plus"
 //   shadowDepthFormat       "depth32float"
+//   textModelMatrix         text mesh → world (column-major Float32Array)
+//   viewerPos               default camera position
 //
 // The renderer pre-binds group 0 (frame uniforms) before invoking any hook,
 // so modules only need to set group 1 and group 3.
@@ -28,6 +30,11 @@ export class EventModule {
 
   // eslint-disable-next-line no-unused-vars
   renderGBuffer(pass, ctx) {}
+
+  // Fullscreen additive lights in the scene pass, after the deferred lighting.
+  // renderTargets is replaced on resize, so bind groups over it must follow.
+  // eslint-disable-next-line no-unused-vars
+  renderDeferredLights(pass, ctx, renderTargets) {}
 
   // eslint-disable-next-line no-unused-vars
   renderForward(pass, ctx) {}

@@ -475,6 +475,8 @@ export class Renderer {
       gBufferFormats: ["rgba8unorm", "rgba8unorm", "rgba8unorm"],
       depthFormat: "depth24plus",
       shadowDepthFormat: "depth32float",
+      textModelMatrix: this.#textModelMatrix,
+      viewerPos: S.initPos,
     })
 
     this.cameraAnimator = new CameraAnimator(
@@ -1514,6 +1516,7 @@ export class Renderer {
       fullscreen(this.#pipelines.fireflyLights, this.#bg.fireflyLights)
     }
     if (this.#bikeLights.length > 0) fullscreen(this.#pipelines.bikeLights, this.#bg.bikeLights)
+    for (const mod of this.#eventModules) mod.renderDeferredLights(pass, ctx, this.#renderTargets)
   }
 
   #drawForward(pass, ctx, timeInfo) {
