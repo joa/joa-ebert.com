@@ -60,7 +60,7 @@ export function solarElevationAzimuth(date) {
       0.5 * y * y * Math.sin(4 * l0Rad) -
       1.25 * e * e * Math.sin(2 * mRad))
 
-  const utcMin = date.getUTCHours() * 60 + date.getUTCMinutes() + date.getUTCSeconds() / 60
+  const utcMin = (date.getTime() / 60000) % 1440
   const ha = ((utcMin + eotMin + 4 * LOCATION_LNG) / 4 - 180) * DEG2RAD
 
   const latRad = LOCATION_LAT * DEG2RAD
@@ -91,11 +91,12 @@ export function solarDirection(elevationDeg, azimuthDeg) {
 }
 
 // Returns a Date adjusted so that local time = localHour, using current timezone offset.
+// Millisecond precision: whole minutes make a time-lapse sun step visibly.
 export function dateForLocalHour(localHour) {
   const now = new Date()
-  const utcOffsetMin = -now.getTimezoneOffset()
-  const utcHour = localHour - utcOffsetMin / 60
+  const utcHour = localHour + now.getTimezoneOffset() / 60
   const d = new Date(now)
-  d.setUTCHours(Math.floor(utcHour), Math.round((utcHour % 1) * 60), 0, 0)
+  d.setUTCHours(0, 0, 0, 0)
+  d.setTime(d.getTime() + Math.round(utcHour * 3600e3))
   return d
 }
