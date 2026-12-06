@@ -2,7 +2,7 @@
 // ################
 //
 // FPS-based quality scaler. Uses exponential moving average FPS tracking with
-// a P-controller to drive cloud step count, SSAO, god-ray, and fog quality.
+// a P-controller to drive cloud step count, SSAO, god-ray, and fog step count.
 
 import S from "./settings"
 
@@ -38,12 +38,13 @@ const QUALITY_PARAMS = S.lowSpec
       { key: "shadowGrassDensity", min: 0.5, target: 1, targetAt: PHASE_SPLIT, max: 1, float: true },
     ]
 
-// Fog: analytical mode below FOG_VOL_MIN steps; hysteresis band prevents flickering.
-const FOG_VOL_MIN = 12
-const FOG_TARGET = 24
+// Fog stays volumetric at every quality: the half-res, slab-clipped march
+// (fog.wgsl) costs about what the analytic fallback does, so only its step
+// count scales. Swapping to analytic fog under load changed the look for ~nothing.
+const FOG_MIN_STEPS = 12
+const FOG_TARGET_STEPS = 24
 const FOG_TARGET_AT = PHASE_SPLIT
-const FOG_VOL_MAX = 32
-const FOG_HYSTERESIS = 6
+const FOG_MAX_STEPS = 32
 
 // Render scale — the last rung, engaging only after the step counts above have
 // bottomed out. Rung r is entered when q falls below downAt and left only once
@@ -62,7 +63,6 @@ export class AdaptiveQuality {
   #fps = TARGET_FPS
   #elapsed = 0
   #prevNow = null
-  #fogEnabled = true
   #enabled = true
   #locked = false
   #scaleIdx = 0
@@ -153,13 +153,10 @@ export class AdaptiveQuality {
       out[key] = Math.max(min, float ? scaled : Math.round(scaled))
     }
 
-    const fogRaw = q < 0.5 ? 0 : Math.round(this.#scaleParam(q, 0, FOG_TARGET, FOG_TARGET_AT, FOG_VOL_MAX))
-    if (fogRaw < FOG_VOL_MIN) this.#fogEnabled = false
-    else if (fogRaw >= FOG_VOL_MIN + FOG_HYSTERESIS) this.#fogEnabled = true
-
     const fogDisabled = (timeInfo.fogSteps ?? 0) === 0
-    out.fogSteps = fogDisabled ? 0 : this.#fogEnabled ? Math.max(FOG_VOL_MIN, fogRaw) : FOG_VOL_MIN
-    out.fogQuality = fogDisabled || !this.#fogEnabled ? 0 : timeInfo.fogQuality
+    const fogSteps = Math.round(this.#scaleParam(q, FOG_MIN_STEPS, FOG_TARGET_STEPS, FOG_TARGET_AT, FOG_MAX_STEPS))
+    out.fogSteps = fogDisabled ? 0 : fogSteps
+    out.fogQuality = fogDisabled ? 0 : timeInfo.fogQuality
     // min() composes the two authorities: the control can force a lower scale,
     // the ladder can drop it further under load; neither can raise past the other.
     out.renderScale = Math.min(timeInfo.renderScale ?? 1, SCALE_LADDER[this.#scaleIdx])
