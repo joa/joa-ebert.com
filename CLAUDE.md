@@ -148,7 +148,7 @@ CPU-side flock simulation. 500 (mobile) / 1000 (desktop) birds. Each frame: sepa
 
 - Mountain heightmap (1024×1024 RGBA8) and ground heightmap (512×512 RGBA8) are baked once at startup via fullscreen quad draw calls, then CPU-readback via `GPUHeightmap.readback()` (async `mapAsync`).
 - Cloud shadow (256×256 R8) is re-baked every 3 frames into a separate texture.
-- Mountain panorama (8192×384 rgba16float desktop, 3072×192 rgba8unorm low-spec; spans dir.y ∈ [`PANO_Y_MIN`, `PANO_Y_MAX`] only): the heightfield march from `sky-common.inc.wgsl` rendered into a lat-long strip (premultiplied colour + hit mask), re-baked only when sun (~0.1°), camera (0.5 wu), atmosphere, or adaptive `mountainSteps` change (`#mountainPanoBakeNeeded`). The sky pass replaces its per-pixel march with one sample + alpha-sharpened composite.
+- Mountain panorama (8192×384 rgba16float desktop, 3072×192 rgba8unorm low-spec; spans dir.y ∈ [`PANO_Y_MIN`, `PANO_Y_MAX`] only): the heightfield march from `sky-common.inc.wgsl` rendered into a lat-long strip (premultiplied colour + hit mask), re-baked only when sun (~0.1°), camera (0.5 wu), atmosphere, or adaptive `mountainSteps` change (`#mountainPanoBakeNeeded`). A full bake costs ~55 ms on an M1 Pro, so re-bakes are double-buffered and spread over `PANO_BAKE_SLICES` scissored column slices, one per frame, then swapped; only the very first bake runs whole. The sky pass replaces its per-pixel march with one sample + alpha-sharpened composite.
 - CPU-side `computeSunVisibility()` (16-step ray march) and `computeCloudLightOcclusion()` (cloud density march) use the readback data. Both are throttled to run every 4 frames.
 
 **Per-frame update order in `#render()`:**
@@ -181,7 +181,7 @@ CPU-side flock simulation. 500 (mobile) / 1000 (desktop) birds. Each frame: sepa
 
 **iOS / mobile throttling:**
 
-- `queue.onSubmittedWorkDone()` is used as a back-pressure gate: `#gpuFramePending` blocks new frame submission until the GPU drains the previous frame. This prevents command buffer queue growth on TBDR GPUs.
+- `queue.onSubmittedWorkDone()` is used as a back-pressure gate: `#gpuFramesInFlight` caps the frames queued on the GPU (`MAX_FRAMES_IN_FLIGHT`: 1 on mobile, 2 on desktop Apple Silicon so a frame's ~5 ms of CPU work overlaps the previous frame's GPU work instead of adding to it). This prevents command buffer queue growth on TBDR GPUs. Measure frame rate by counting submits, not rAF callbacks — the gate skips frames silently.
 - Post-process targets are cleared once at init/resize (not per-frame) to avoid extra TBDR flushes.
 - **Splitting a render pass costs a full store + reload of every attachment**, which is why deferred/sky/forward share one pass. Sampling a texture that is also attached forces such a split, so the deferred pass reads world position from `gDepth` rather than the depth texture (`depthReadOnly: true` would avoid the split too, but Safari/Metal silently fails to load previous depth content). Adding a pass, or sampling depth mid-scene, gives that cost straight back.
 - Prefer `loadOp: "clear"` over `"load"` on attachments the pass fully overwrites — `"load"` pulls the old contents into tile memory for nothing.

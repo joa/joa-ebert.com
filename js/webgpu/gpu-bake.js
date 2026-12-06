@@ -134,7 +134,7 @@ function skyFbmDetail4(data, px, py, pz, timeSec) {
   return f
 }
 
-// Mirrors cascadeFbm() in sky.wgsl.
+// Mirrors cascadeFbmAbove() in sky.wgsl, minus its early exit (same result).
 const FBM5_MEAN = 0.4682
 const CASCADE_MEAN = 0.9976
 const CASCADE_GAIN = 0.2695

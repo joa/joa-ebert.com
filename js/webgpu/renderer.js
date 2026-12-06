@@ -123,6 +123,13 @@ const LIGHTING_INTERVAL = S.lowSpec ? 13 : 4
 const MAX_SIM_TIME_SCALE = 20
 const FIREFLY_SLOTS = 32
 
+const MAX_FRAMES_IN_FLIGHT = S.isMobile ? 1 : 2
+// 60 fps, less a margin for vsync timestamp jitter.
+const INTRO_MIN_FRAME_MS = 1000 / 60 - 2
+
+// Column slices a mountain panorama re-bake is spread over, one per frame.
+const PANO_BAKE_SLICES = 32
+
 const CLEAR_TRANSPARENT = Object.freeze({ r: 0, g: 0, b: 0, a: 0 })
 const CLEAR_BLACK = Object.freeze({ r: 0, g: 0, b: 0, a: 1 })
 const CLEAR_FAR_DEPTH = Object.freeze({ r: 1, g: 0, b: 0, a: 0 })
@@ -220,8 +227,9 @@ export class Renderer {
   #gpu = new WebGPUDevice()
   #visible = true
   #mouseNDC = [0, 0]
-  #renderCB = () => this.#render()
-  #gpuFramePending = false
+  #renderCB = vsyncMs => this.#render(vsyncMs)
+  #lastFrameVsyncMs = -Infinity
+  #gpuFramesInFlight = 0
   #capturePending = false
   #debugMode = parseDebugMode()
   #profiler = null
@@ -266,7 +274,10 @@ export class Renderer {
   // Frozen presented frame an intro dissolve mixes out; 1×1 when idle.
   #holdFrame = null
   #cloudShadowFrame = 0
-  // Mountain panorama bake inputs at the last bake, plus a frame cooldown.
+  // Mountain panorama: double-buffered (the sky samples the front while a
+  // re-bake fills the back slice by slice), plus the inputs of the last bake.
+  #panoFront = 0
+  #panoBakeSlice = -1
   #panoSun = new Float32Array(3)
   #panoPos = new Float32Array(3)
   #panoTurbidity = Number.NaN
@@ -281,7 +292,6 @@ export class Renderer {
   // Light reaching the flakes, shared by the flakes and the visibility veil.
   #snowSkyLight = new Float32Array(3)
   #snowKeyLight = new Float32Array(3)
-  #panoCooldown = 0
   #cloudShadowThisFrame = false
   #cloudSunOcclusion = 1.0
   #textModelMatrix = null
@@ -429,7 +439,7 @@ export class Renderer {
     this.#tex.windNoise = withView(initWindNoiseTexture(gpu))
     this.#tex.shadowMap = withView(createShadowMap(gpu))
     this.#tex.cloudShadow = withView(createCloudShadowTexture(gpu))
-    this.#tex.mountainPano = withView(createMountainPano(gpu))
+    this.#tex.mountainPano = [withView(createMountainPano(gpu)), withView(createMountainPano(gpu))]
     this.#tex.mountainHeightmap = withView(createMountainHeightmap(gpu))
     this.#tex.groundHeightmap = withView(createGroundHeightmap(gpu))
 
@@ -561,7 +571,7 @@ export class Renderer {
     }
     bind("ground", [this.#tex.groundHeightmap.view, gpu.linearClamp])
     // The pano samples with a repeat sampler so the azimuth seam wraps cleanly.
-    bind("sky", [uniform("sky"), this.#tex.mountainHeightmap.view, gpu.linearClamp, this.#tex.noise.view, gpu.linearRepeat, this.#tex.mountainPano.view, gpu.linearRepeat]) // prettier-ignore
+    this.#tex.mountainPano.forEach((pano, i) => bind(`sky${i}`, [uniform("sky"), this.#tex.mountainHeightmap.view, gpu.linearClamp, this.#tex.noise.view, gpu.linearRepeat, pano.view, gpu.linearRepeat], "sky")) // prettier-ignore
     bind("mountainPano", [uniform("sky"), this.#tex.mountainHeightmap.view, gpu.linearClamp, this.#tex.noise.view, gpu.linearRepeat]) // prettier-ignore
     for (const name of ["bird", "rain", "particle", "dust", "fireflySprite"]) bind(name, [uniform(name)])
     bind("fly", [uniform("fly")], "insect")
@@ -1437,13 +1447,9 @@ export class Renderer {
   // The mountain panorama re-bakes only when an input that shows at 300+ wu
   // actually changed: ~0.1° of sun travel (twice a minute at real-time speed),
   // half a world unit of camera motion, an atmosphere shift, or a coarser/finer
-  // adaptive march. Scrubbing time re-bakes continuously, throttled to every
-  // third frame by the cooldown.
+  // adaptive march. Scrubbing time re-bakes continuously, one sliced bake
+  // after another.
   #mountainPanoBakeNeeded(ctx, timeInfo) {
-    if (this.#panoCooldown > 0) {
-      this.#panoCooldown--
-      return false
-    }
     const sun = ctx.sunDirection
     const cp = ctx.cameraPosition
     const s = this.#panoSun
@@ -1476,16 +1482,37 @@ export class Renderer {
     this.#panoForestCoverage = timeInfo.forestCoverage
     this.#panoSeasonDay = timeInfo.seasonDay
     this.#panoSnowCover = ctx.snowCover
-    this.#panoCooldown = 2
     return true
   }
 
-  #recordMountainPanoBake(encoder) {
-    const target = this.#tex.mountainPano
+  // A full bake costs ~55 ms on an M1 Pro, so after the first one a re-bake is
+  // amortised: one scissored column slice per frame into the back buffer, then
+  // a swap (the time-sliced double buffering of Ubisoft's "Rendering the world
+  // of Far Cry 4" sky probes). The first bake has nothing to show meanwhile and
+  // runs whole.
+  #recordMountainPanoBake(encoder, ctx, timeInfo) {
+    const firstBake = Number.isNaN(this.#panoTurbidity)
+    if (this.#panoBakeSlice < 0) {
+      if (!this.#mountainPanoBakeNeeded(ctx, timeInfo)) return
+      if (firstBake) return this.#recordMountainPanoSlices(encoder, this.#tex.mountainPano[this.#panoFront], 0, 1)
+      this.#panoBakeSlice = 0
+    }
+    const back = this.#tex.mountainPano[1 - this.#panoFront]
+    this.#recordMountainPanoSlices(encoder, back, this.#panoBakeSlice, PANO_BAKE_SLICES)
+    if (++this.#panoBakeSlice < PANO_BAKE_SLICES) return
+    this.#panoBakeSlice = -1
+    this.#panoFront = 1 - this.#panoFront
+  }
+
+  #recordMountainPanoSlices(encoder, target, slice, sliceCount) {
+    const { width, height } = target.texture
     const pass = encoder.beginRenderPass({
-      colorAttachments: [colorAttachment(target.view, CLEAR_TRANSPARENT)],
+      colorAttachments: [colorAttachment(target.view, CLEAR_TRANSPARENT, slice === 0 ? "clear" : "load")],
       timestampWrites: this.#profiler?.pass("mountainPano"),
     })
+    const x0 = Math.round((width * slice) / sliceCount)
+    const x1 = Math.round((width * (slice + 1)) / sliceCount)
+    pass.setScissorRect(x0, 0, x1 - x0, height)
     pass.setPipeline(this.#pipelines.mountainPanoBake)
     pass.setBindGroup(0, this.#bg.frame)
     pass.setBindGroup(1, this.#bg.mountainPano)
@@ -1608,7 +1635,7 @@ export class Renderer {
     // Sky (depthCompare: less-equal — only shades the background pixels the
     // deferred draw left black).
     pass.setPipeline(this.#pipelines.sky)
-    pass.setBindGroup(1, this.#bg.sky)
+    pass.setBindGroup(1, this.#bg[`sky${this.#panoFront}`])
     pass.draw(3)
 
     const eff = this.effectsSystem
@@ -1874,11 +1901,19 @@ export class Renderer {
     this.animationFrameId = this.#visible && !hasError() ? requestAnimationFrame(this.#renderCB) : null
   }
 
-  #render() {
-    // iOS TBDR back-pressure gate: don't queue another frame until the GPU
-    // drains the previous one, or the command queue grows unbounded.
-    if (this.#gpuFramePending) return this.#scheduleNextFrame()
+  #render(vsyncMs) {
+    // The intro paces itself to an even 60 fps on faster displays: a rate that
+    // wanders between 60 and 120 judders more than a steady 60 does.
+    const paced = this.cameraAnimator?.isActive && vsyncMs - this.#lastFrameVsyncMs < INTRO_MIN_FRAME_MS
+    if (paced) return this.#scheduleNextFrame()
 
+    // TBDR back-pressure gate: cap the frames queued on the GPU, or the command
+    // queue grows unbounded. iOS waits for each frame to drain; desktop Apple
+    // Silicon keeps one more in flight, so a frame's CPU work overlaps the
+    // previous frame's GPU work instead of adding to it (~5 ms on an M1 Pro).
+    if (this.#gpuFramesInFlight >= MAX_FRAMES_IN_FLIGHT) return this.#scheduleNextFrame()
+
+    this.#lastFrameVsyncMs = vsyncMs
     const ctx = this.#ctx
     const timeInfo = this.#advanceClock(ctx)
     this.#updateLighting(ctx, timeInfo)
@@ -1902,9 +1937,9 @@ export class Renderer {
     this.#profiler?.cpuEnd("encode")
 
     if (S.isTBDR && ctx.queue.onSubmittedWorkDone) {
-      this.#gpuFramePending = true
+      this.#gpuFramesInFlight++
       ctx.queue.onSubmittedWorkDone().finally(() => {
-        this.#gpuFramePending = false
+        this.#gpuFramesInFlight--
       })
     }
     if (this.#capturePending) {
@@ -2125,9 +2160,7 @@ export class Renderer {
         this.#bg.cloudShadowBake
       )
     }
-    if (this.#mountainPanoBakeNeeded(ctx, timeInfo)) {
-      scoped("mountainPano", () => this.#recordMountainPanoBake(encoder))
-    }
+    scoped("mountainPano", () => this.#recordMountainPanoBake(encoder, ctx, timeInfo))
 
     scoped("shadow", () => this.#renderShadowPass(encoder, ctx))
     scoped("gbuffer", () => this.#renderGBufferPass(encoder, ctx))

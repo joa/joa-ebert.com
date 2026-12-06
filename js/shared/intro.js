@@ -88,9 +88,18 @@ const focus = keys => (S.isMobile ? { depthOfField: 0 } : keys)
 
 // cloudCoverage is the clear share of the sky: 1 is cloudless.
 const CLEAR_SKY = { cloudCoverage: 1, rain: 0, snow: 0, wetness: 0 }
-// Adaptive quality pauses while the intro plays; on phones these march counts
-// would otherwise run at their desktop defaults.
-const MOBILE_BUDGET = { godRaySteps: 32, fogSteps: 8 }
+// Adaptive quality pauses while the intro plays, so the intro carries its own
+// budget, measured to hold 60 fps on an M1 Pro at 3024×1066 (the Retina header).
+// A render scale of 0.75 still leaves 1.5 px per CSS px and hides under the
+// long-lens depth of field; it is held for the whole intro because every change
+// rebuilds the render targets. On phones the march counts would otherwise run
+// at their desktop defaults.
+const BUDGET = S.isMobile
+  ? { godRaySteps: 32, fogSteps: 8 }
+  : { renderScale: 0.75, grassDenseDensity: 0.6, cloudSteps: 10, cloudShadowSteps: 2, fogSteps: 8 }
+// The last shot opens on the live sky over the whole field: the widest view
+// with real clouds, so it marches them more coarsely.
+const WIDE_SKY_BUDGET = S.isMobile ? {} : { cloudSteps: 6, cloudShadowSteps: 1, shadowGrassDensity: 0.5 }
 
 // `groundAt(x, z)` is the terrain height, needed to land exactly where the
 // idle camera settles: y = idleY + ground / (2 − timeInertia) (the fixed point
@@ -206,12 +215,13 @@ export function buildIntro({ groundAt, nameIsLit }) {
       dofFocusNear: null,
       dofFocusFar: null,
       dofBlurFar: null,
+      ...WIDE_SKY_BUDGET,
     },
   }
 
   // Mobile keeps the three wide shots: the macro and detail shots need the long
   // lens and depth of field that phones do without.
-  if (!S.isMobile) return [frost, theName, firstLight, theBike, now]
-  const withBudget = shot => ({ ...shot, params: { ...MOBILE_BUDGET, ...shot.params } })
+  const withBudget = shot => ({ ...shot, params: { ...BUDGET, ...shot.params } })
+  if (!S.isMobile) return [frost, theName, firstLight, theBike, now].map(withBudget)
   return [{ ...theName, transition: frost.transition }, firstLight, now].map(withBudget)
 }

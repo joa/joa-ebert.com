@@ -85,19 +85,57 @@ const FBM5_MEAN: f32 = 0.4682;
 const CASCADE_MEAN: f32 = 0.9976;
 const CASCADE_GAIN: f32 = 0.2695;
 
-fn cascadeFbm(p_in: vec3f) -> f32 {
+const CASCADE_FIRST_WEIGHT: f32 = 0.85;
+// Π(1 + 0.85 · 0.6^i) over the four octaves, rounded up: the largest product
+// the cascade can reach.
+const CASCADE_MAX_PRODUCT: f32 = 4.3182;
+
+// Cascade product the value must beat to exceed `threshold`.
+fn cascadeProductFor(threshold: f32) -> f32 {
+  return CASCADE_MEAN + (threshold - FBM5_MEAN) / CASCADE_GAIN;
+}
+
+// First cascade factor; cloudDensity() fetches it early for its cheapest rejection.
+fn cascadeFirstOctave(p: vec3f) -> f32 {
+  return 1.0 + CASCADE_FIRST_WEIGHT * (2.0 * noise3(p) - 1.0);
+}
+
+// The cascade value continued from its first factor `f0`, or `threshold` itself
+// as soon as the value provably cannot exceed it. Every factor is positive and
+// at most 1 + weight, so after each octave f · Π(remaining maxima) bounds the
+// final product — a branch-and-bound exit.
+fn cascadeFbmAbove(p_in: vec3f, f0: f32, threshold: f32) -> f32 {
+  let fNeeded = cascadeProductFor(threshold);
+  var f = f0;
+  var weight = CASCADE_FIRST_WEIGHT;
+  var headroom = CASCADE_MAX_PRODUCT / (1.0 + weight);
   var p = p_in;
-  var f: f32 = 1.0;
-  var weight: f32 = 0.85;
-  for (var i: i32 = 0; i < 4; i++) {
-    f *= 1.0 + weight * (2.0 * noise3(p) - 1.0);
+  for (var i: i32 = 1; i < 4; i++) {
+    if (f * headroom <= fNeeded) {
+      return threshold;
+    }
     p = p * 2.02 + vec3f(5.1, 1.3, 3.7);
     weight *= 0.6;
+    f *= 1.0 + weight * (2.0 * noise3(p) - 1.0);
+    headroom /= 1.0 + weight;
   }
   return FBM5_MEAN + (f - CASCADE_MEAN) * CASCADE_GAIN;
 }
 
 fn cloudDensity(p: vec3f) -> f32 {
+  var q = p * (1.0 / 45.0);
+  let windDrift = frame.windDirection * (frame.windStrength * frame.time * TIME_SCALE * 8.0);
+  q += vec3f(windDrift.x, 0.0, windDrift.y);
+
+  // Cheapest rejection first, one fetch instead of the slab wobble and weather
+  // field's seven: no column's threshold is below the densest weather cell's
+  // coverage with no base lift, and the first octave bounds the cascade.
+  let f0 = cascadeFirstOctave(q);
+  let lowestThreshold = clamp(sky.cloudCoverage - 0.5 * sky.cloudClumping, 0.02, 0.98);
+  if (f0 * CASCADE_MAX_PRODUCT / (1.0 + CASCADE_FIRST_WEIGHT) <= cascadeProductFor(lowestThreshold)) {
+    return 0.0;
+  }
+
   // Wobble the slab's base/top per column with slow, low-frequency noise so cloud
   // bottoms undulate past the nominal cloudBase plane instead of shearing flat.
   let margin = (sky.cloudTop - sky.cloudBase) * CLOUD_OVERSHOOT;
@@ -108,10 +146,6 @@ fn cloudDensity(p: vec3f) -> f32 {
   if (p.y < slabBase || p.y > slabTop) {
     return 0.0;
   }
-
-  var q = p * (1.0 / 45.0);
-  let windDrift = frame.windDirection * (frame.windStrength * frame.time * TIME_SCALE * 8.0);
-  q += vec3f(windDrift.x, 0.0, windDrift.y);
 
   // Coverage is a *clear* threshold, so a well-covered cell lowers it. Cells also
   // build deeper: convection towers where it is strong and flattens to wisps
@@ -129,8 +163,16 @@ fn cloudDensity(p: vec3f) -> f32 {
   // follows the 3D noise contours. Lanes between weather cells lift the most.
   let baseLift = (1.0 - smoothstep(0.0, 0.4, relH)) * sky.cloudBaseLift * (1.5 - weather);
   let threshold = coverage + baseLift;
+  if (vEnv <= 0.0) {
+    return 0.0;
+  }
 
-  let base = cascadeFbm(q);
+  // Erosion only subtracts (the detail fbms are non-negative), so a base at or
+  // below the threshold is empty however it erodes: skip both detail stacks.
+  let base = cascadeFbmAbove(q, f0, threshold);
+  if (base <= threshold) {
+    return 0.0;
+  }
 
   let detail = fbm5(q * 3.0 + vec3f(0.5, 1.7, 3.1));
   let detail2 = fbmDetail(q * 6.5 + vec3f(2.3, 0.8, 4.1)) * 0.5;

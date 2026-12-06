@@ -33,6 +33,9 @@ export const EASE = {
 // After stop() (the visitor grabs the camera) the intro's look eases back to
 // the live parameters instead of popping.
 const RELEASE_SEC = 0.6
+// Every change of these rebuilds GPU resources, so stop() hands them back in
+// one step rather than easing them frame by frame.
+const STEPPED_KEYS = new Set(["renderScale"])
 // A cut that moves the camera further than this rebuilds the grass tiles.
 const GRASS_REGEN_JUMP_WU = 1
 
@@ -125,7 +128,10 @@ export class CameraAnimator {
     this.#active = false
     this.#holdRequested = false
     const ts = this.#timeSystem
-    const keys = [...this.#lastValues.keys()].filter(key => typeof this.#lastValues.get(key) === "number")
+    for (const key of STEPPED_KEYS) ts.clearOverride(key)
+    const keys = [...this.#lastValues.keys()].filter(
+      key => typeof this.#lastValues.get(key) === "number" && !STEPPED_KEYS.has(key)
+    )
     this.#release = {
       elapsedSec: 0,
       fade: this.#fade,
