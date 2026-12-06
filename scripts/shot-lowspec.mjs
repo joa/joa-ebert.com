@@ -70,6 +70,10 @@ try {
   // No ?capture — that flag is what would switch S.lowSpec back off.
   await page.goto(`${harnessURL}?mode=full`, { waitUntil: "load" })
   await page.evaluate(() => window.placeholders.ready)
+  // Optional timeInfo overrides, as in shot.mjs: OVR='{"snow":1,"snowCover":1}'
+  for (const [key, value] of Object.entries(JSON.parse(process.env.OVR ?? "{}"))) {
+    await page.evaluate(([k, v]) => window.placeholders.setOverride(k, v), [key, value])
+  }
   await page.evaluate(n => window.placeholders.awaitFrames(n), 120)
   for (const hour of hours) {
     await page.evaluate(h => window.placeholders.setHour(h), hour)

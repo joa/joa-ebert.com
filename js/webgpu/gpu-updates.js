@@ -187,6 +187,7 @@ export function writeFrameUniforms(uniforms, ctx, windSystem, prevViewProjection
   //   588: deltaTime (f32)         → float[147]
   //   592: cursorWorldPos (vec3f)  → float[148..150]
   //   604: cursorRadius (f32)      → float[151]
+  //   608: snowCover (f32)         → float[152]
   const cam = ctx.cameraPosition
   data[128] = cam[0]
   data[129] = cam[1]
@@ -216,6 +217,7 @@ export function writeFrameUniforms(uniforms, ctx, windSystem, prevViewProjection
   data[149] = cursor[1]
   data[150] = cursor[2]
   data[151] = ctx.cursorActive
+  data[152] = ctx.snowCover
   uniforms.write()
 }
 

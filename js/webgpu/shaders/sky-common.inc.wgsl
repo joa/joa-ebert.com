@@ -60,6 +60,7 @@ struct SkyUniforms {
   dormancy: f32,
   chemtrailClockSec: f32,
   chemtrailPersistence: f32,
+  snowCover: f32,            // lying snow, 0 bare → 1 blanketed (see snow.inc.wgsl)
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
@@ -809,8 +810,8 @@ fn mtnMaterial(pos: vec3f, normal: vec3f) -> vec3f {
   // Snow: height threshold + slope gate (no snow on cliffs)
   let snowUV = fract(vec3f(pos.x * 0.010, pos.z * 0.010, 0.13) / NOISE_WRAP_SCALE);
   let snowNoise = textureSampleLevel(noiseTex, noiseSampler, snowUV, 0.0).r;
-  // Winter snow reaches ~50 wu further down the range.
-  let snowLine = 110.0 + snowNoise * 60.0 - sky.dormancy * 50.0;
+  // Winter snow reaches ~50 wu further down the range; lying snow reaches the valley floor.
+  let snowLine = 110.0 + snowNoise * 60.0 - sky.dormancy * 50.0 - sky.snowCover * 200.0;
   let snowFlat = smoothstep(0.50, 0.78, normal.y);
   let snowFactor = smoothstep(snowLine, snowLine + 28.0, pos.y) * snowFlat;
   rock = mix(rock, vec3f(0.92, 0.95, 1.00), snowFactor);
@@ -831,7 +832,8 @@ fn meadowCover(pos: vec3f, normal: vec3f) -> vec4f {
   let summerMeadow = mix(vec3f(0.13, 0.24, 0.05), vec3f(0.22, 0.3, 0.07), patchNoise);
   let winterMeadow = mix(vec3f(0.12, 0.15, 0.06), vec3f(0.2, 0.19, 0.1), patchNoise);
   let albedo = mix(summerMeadow, winterMeadow, sky.dormancy) * canopyShade;
-  return vec4f(albedo, lowland * gentle);
+  // Under snow the meadow hands over to the bare-surface path, which snows.
+  return vec4f(albedo, lowland * gentle * (1.0 - sky.snowCover));
 }
 
 // Leaf-clump shading: static 3D noise at a ~2 wu scale tilts crown normals so
@@ -968,7 +970,10 @@ fn renderMountains(ro: vec3f, rd: vec3f, sunDir: vec3f) -> vec4f {
   var leafy = 1.0;
   if (tree.t < NO_HIT) {
     normal = foliageNormal(tree.normal, pos);
-    foliage = vec4f(tree.albedo, 1.0);
+    // Snow dusts the up-facing crowns; flanks and the shaded interior stay dark.
+    let dusted = sky.snowCover * 0.5 * smoothstep(0.3, 0.9, normal.y);
+    // (Snow white pre-tinted against the transposed AgX inset, see snow.inc.wgsl.)
+    foliage = vec4f(mix(tree.albedo, vec3f(0.72, 0.93, 0.88), dusted), 1.0);
     foliageFacing = normal;
     leafy = tree.leafy;
   } else {

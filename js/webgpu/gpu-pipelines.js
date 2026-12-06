@@ -44,6 +44,7 @@ const PASS_ENTRIES = {
   rain: UNIFORM_ONLY,
   particle: UNIFORM_ONLY,
   dust: UNIFORM_ONLY,
+  snow: [uniform(VF), texGDepth(F)],
   fireflySprite: UNIFORM_ONLY,
   insect: UNIFORM_ONLY,
   cloudShadowBake: [uniform(F)],
@@ -168,6 +169,12 @@ const ALPHA_BLEND = {
   alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
 }
 
+// Premultiplied "over": lit sprites that can be darker than what lies behind them.
+const PREMULTIPLIED_BLEND = {
+  color: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+  alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+}
+
 const DEPTH_WRITE = { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" }
 
 const DEPTH_WRITE_SHADOW = {
@@ -209,6 +216,7 @@ export function createAllPipelines(device, presentationFormat) {
   const scene = target(SCENE_FORMAT)
   const sceneAdditive = target(SCENE_FORMAT, ADDITIVE_BLEND)
   const sceneAlpha = target(SCENE_FORMAT, ALPHA_BLEND)
+  const scenePremultiplied = target(SCENE_FORMAT, PREMULTIPLIED_BLEND)
   const bloom = target(bloomChainFormat(device))
   const ao = target("rgba8unorm")
   const dof = target("rgba16float")
@@ -239,6 +247,7 @@ export function createAllPipelines(device, presentationFormat) {
     sky: { shader: "sky.wgsl", groups: ["frame", "sky"], targets: scene, depth: DEPTH_TEST_LEQUAL },
     rain: { shader: "rain.wgsl", groups: ["frame", "rain"], vb: RAIN_VB, targets: sceneAlpha, depth: DEPTH_TEST_ONLY, topology: "line-list" }, // prettier-ignore
     particle: { shader: "particle.wgsl", groups: ["frame", "particle"], vb: PARTICLE_VB, targets: sceneAdditive, depth: DEPTH_TEST_ONLY, topology: "triangle-strip" }, // prettier-ignore
+    snow: { shader: "snow.wgsl", groups: ["frame", "snow"], targets: scenePremultiplied, depth: DEPTH_TEST_ONLY }, // prettier-ignore
     dust: { shader: "dust.wgsl", groups: ["frame", "dust"], targets: sceneAdditive, depth: DEPTH_TEST_ONLY, topology: "triangle-strip" }, // prettier-ignore
     fireflySprite: { shader: "firefly.wgsl", groups: ["frame", "fireflySprite"], vb: SPRITE_VB, targets: sceneAdditive, depth: DEPTH_TEST_ONLY, topology: "triangle-strip" }, // prettier-ignore
     insect: { shader: "insect.wgsl", groups: ["frame", "insect"], vb: INSECT_VB, targets: sceneAlpha, depth: DEPTH_TEST_ONLY, topology: "triangle-strip" }, // prettier-ignore

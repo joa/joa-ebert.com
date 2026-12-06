@@ -32,6 +32,7 @@ struct FrameUniforms {
   deltaTime: f32,
   cursorWorldPos: vec3f,
   cursorRadius: f32,
+  snowCover: f32,
 }
 
 struct FlowerUniforms {
@@ -85,7 +86,9 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   let hf = flower.heightFactor;
   // Out of season, dandelion blooms and puffs are gone: collapse them to a
   // point (degenerate triangles cost nothing to raster). Clover stays green.
-  let inSeason = select(0.0, 1.0, isClover || fract(seed * 7.31) < flower.bloom);
+  // Snow buries the low clover and the dandelions alike.
+  let unburied = 1.0 - smoothstep(0.1, 0.5, frame.snowCover);
+  let inSeason = select(0.0, 1.0, isClover || fract(seed * 7.31) < flower.bloom) * unburied;
   let vScale = scale * hf * inSeason;
   let hScale = scale * mix(1.0, hf, 0.5) * inSeason;
   var local = vec3f(input.position.x * widthMul * hScale, input.position.y * heightMul * vScale, input.position.z * widthMul * hScale);

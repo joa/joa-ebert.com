@@ -136,6 +136,7 @@ class App {
 
     if (!skipIntro) {
       opts.timeSystem.setOverride("rain", 0) // who wants to start with rain eh?
+      opts.timeSystem.setOverride("snow", 0) // the snowfall arrives with the last shot
     }
 
     const f = async x => {

@@ -4,6 +4,7 @@
 // Ground plane with heightmap displacement, outputs to G-buffer.
 
 #include "gbuffer.inc.wgsl"
+#include "snow.inc.wgsl"
 
 struct FrameUniforms {
   projectionMatrix: mat4x4f,
@@ -28,6 +29,7 @@ struct FrameUniforms {
   deltaTime: f32,
   cursorWorldPos: vec3f,
   cursorRadius: f32,
+  snowCover: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
@@ -54,7 +56,7 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   let nx = hmData.g * 2.0 - 1.0;
   let nz = hmData.b * 2.0 - 1.0;
   let ny = sqrt(max(0.0, 1.0 - nx * nx - nz * nz));
-  let worldPos = vec4f(input.position.x, h, input.position.z, 1.0);
+  let worldPos = vec4f(input.position.x, h + snowBlanketHeight(input.position.xz, frame.snowCover), input.position.z, 1.0);
   return VertexOutput(
     frame.projectionMatrix * frame.viewMatrix * worldPos,
     input.texCoord,
@@ -144,7 +146,20 @@ fn fragmentMain(input: VertexOutput) -> GBufferOutput {
 
   let bg = bumpGrad(xz);
   let bumpN = normalize(input.normal + vec3f(-bg.x * 0.55, 0.0, -bg.y * 0.55));
-  let creviceAO = mix(1.0, 0.76, soilMask);
+  var creviceAO = mix(1.0, 0.76, soilMask);
 
-  return encodeGBuffer(base, MAT_GROUND, bumpN, vec2f(creviceAO, 0.0), input.position.z);
+  // Under snow the turf disappears into soft, wind-shaped undulation; the
+  // crystals keep a faint grain so the field never reads as flat paint.
+  var snowShare = 0.0;
+  var normal = bumpN;
+  if (frame.snowCover > 0.0) {
+    snowShare = snowCoverage(xz, input.normal.y, frame.snowCover);
+    let grain = snowNoise(xz * 40.0) * 0.5 + snowNoise(xz * 9.0) * 0.5;
+    base = mix(base, SNOW_COVER_ALBEDO * (0.95 + 0.07 * grain), snowShare);
+    let swell = vec2f(snowNoise(xz * 0.9 + 1.7), snowNoise(xz * 0.9 + 8.3)) - 0.5;
+    normal = normalize(mix(bumpN, normalize(input.normal + vec3f(swell.x, 0.0, swell.y) * 0.25), snowShare));
+    creviceAO = mix(creviceAO, 1.0, snowShare);
+  }
+
+  return encodeGBuffer(base, MAT_GROUND, normal, vec2f(creviceAO, snowShare), input.position.z);
 }

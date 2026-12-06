@@ -43,9 +43,11 @@
 //   deltaTime:                f32,      // offset 588
 //   cursorWorldPos:           vec3f,    // offset 592
 //   cursorRadius:             f32,      // offset 604
+//   snowCover:                f32,      // offset 608: lying snow, 0 bare → 1 blanketed
 // }
 //
-// Struct 608 bytes, buffer 640. Written by writeFrameUniforms() in gpu-updates.js,
+// Struct 612 bytes (rounds to 624), buffer 640. Shaders that do not read
+// snowCover may declare the struct without it. Written by writeFrameUniforms() in gpu-updates.js,
 // which repeats these offsets as float indices — keep the two in sync.
 //
 // Source of each value in the render loop:
@@ -61,6 +63,7 @@
 //   near / far                           ← NEAR (0.01) / FAR (1000)
 //   deltaTime                            ← ctx.deltaTime (milliseconds)
 //   cursorWorldPos / cursorRadius        ← ctx.cursorWorldPos / ctx.cursorActive
+//   snowCover                            ← timeInfo.snowCover (season-gated)
 
 // GROUP 1: Per-pass uniforms
 // ##########################
@@ -119,7 +122,8 @@
 //   debugMode:           f32,   // ?dbg=N URL param, 0 = normal
 //   emissiveIntensity:   f32,   // bike head/tail lamp glow multiplier
 //   wetness:             f32,   // offset 64: 0 dry → 1 soaked (lags rain, see Renderer#updateWetness)
-// }                             // size 68 → 80
+//   snowShadeBlue:       f32,   // offset 68: blue of skylit snow in shade (snowShadowTint × clear sky)
+// }                             // size 72 → 80
 // Textures: gAlbedo, gNormal, gDepth, shadowMap, cloudShadow + comparison sampler.
 
 // Firefly lights pass (fullscreen additive)
@@ -172,7 +176,9 @@
 //   dormancy:         f32,     // offset 188: lowers the mountain snow line in winter
 //   chemtrailClockSec:    f32, // offset 192: UTC second of the day, so every visitor sees the same flights
 //   chemtrailPersistence: f32, // offset 196: upper-air humidity, scales trail lifetime and spreading
+//   snowCover:            f32, // offset 200: lying snow (snow line, snowy meadow, dusted crowns)
 // }
+// Struct 204 bytes, rounded to 208 (vec3f sets 16-byte alignment). Buffer 208.
 // Textures: mountainHeightmap + 3D noise + samplers.
 
 // Rain pass
@@ -196,6 +202,34 @@
 //   sunOcclusion: f32,   // cloud × mountain cover of the sun
 // }
 // Struct 20 bytes, rounded to 32 (vec3f sets 16-byte alignment). Buffer 32.
+
+// Snow pass (procedural flakes, no vertex buffer; see snow.wgsl)
+// struct SnowLight {
+//   pos:   vec4f,   // xyz world, w reach (wu)
+//   color: vec4f,   // rgb radiant colour × intensity
+//   dir:   vec4f,   // xyz beam axis, w cos(half-angle); > 1 = omni
+// }                 // 48 bytes
+// struct SnowUniforms {
+//   skyLight:       vec3f,   // offset   0
+//   density:        f32,     // offset  12: share of each shell alive
+//   keyLight:       vec3f,   // offset  16: sun/moon colour × visibility
+//   flakeSize:      f32,     // offset  28
+//   keyLightDir:    vec3f,   // offset  32
+//   backlight:      f32,     // offset  44
+//   drift:          vec3f,   // offset  48: wrapped ∫ velocity dt
+//   flutter:        f32,     // offset  60
+//   velocity:       vec3f,   // offset  64: wu/s, for the motion streak
+//   shutterSec:     f32,     // offset  76
+//   bokeh:          f32,     // offset  80
+//   opacity:        f32,     // offset  84
+//   softDepthWu:    f32,     // offset  88: 0 = no depth read
+//   flakesPerShell: u32,     // offset  92
+//   lightCount:     u32,     // offset  96
+//   smallFlakeCeil: f32,     // offset 100: just under the bloom threshold
+//   pad:            vec2f,   // offset 104
+//   lights:         array<SnowLight, 2>, // offset 112
+// }
+// Struct and buffer 208 bytes. Textures: gDepth (soft depth fade).
 
 // Firefly sprite pass
 // struct FireflySpriteUniforms {
@@ -313,8 +347,11 @@
 //   bikeColor:           array<vec4f, 2>,   // offset 160: rgb radiant colour per lamp
 //   fade:                f32,               // offset 192: final multiply, 0 = black (intro fades)
 //   holdMix:             f32,               // offset 196: weight of the frozen dissolve frame
+//   snowExtinction:      f32,               // offset 200: 1/wu, falling-snow visibility veil
+//   snowCeiling:         f32,               // offset 204: wu, cloud base (sky-ray path length)
+//   snowVeilColor:       vec3f,             // offset 208: light scattered by the flakes
 // }
-// Struct 208 bytes, buffer 256. Textures: scene, depth, bloom, godRay, ssao,
+// Struct 224 bytes, buffer 256. Textures: scene, depth, bloom, godRay, ssao,
 // gAlbedo, 3D noise, dofBlur, hold frame + samplers, plus the fog uniform at binding 13.
 
 // Cloud shadow bake (its own group 0 — the bake runs before frame uniforms bind)
@@ -360,6 +397,7 @@ export const UNIFORM_BYTES = {
   rain: 32,
   particle: 32,
   dust: 32,
+  snow: 208,
   fireflySprite: 32,
   fly: 32,
   bee: 32,

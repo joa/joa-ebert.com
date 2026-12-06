@@ -3,8 +3,9 @@ import { lerp, smoothstep } from "./math-utils.js"
 import { solarElevationAzimuth, solarDirection, dateForLocalHour, LOCATION_CLOCK_OFFSET_HOURS } from "./solar.js"
 import { Prng } from "./prng.js"
 import { dayOfYear } from "./season.js"
+import { SnowForecast, dateSeed, snowSeasonGate } from "./snow-weather.js"
 
-const seed = (d => d.getFullYear() + (d.getMonth() + 1) * 31 + d.getDate())(S.date)
+const seed = dateSeed(S.date)
 const rng = new Prng(seed)
 
 const PERIOD_NIGHT = "night"
@@ -35,7 +36,11 @@ const pickCloudParameters = () => {
 }
 
 const fogQuality = S.lowSpec ? 0.0 : 1.0
-const rain = RAINY_DAY ? 0.3 + rng.next() * 0.7 : 0.0
+const SNOW = new SnowForecast(S.date)
+// The rain draw always happens so the daily stream stays aligned; on a snow day
+// the precipitation falls as snow instead.
+const rainDraw = RAINY_DAY ? 0.3 + rng.next() * 0.7 : 0.0
+const rain = SNOW.isSnowDay ? 0.0 : rainDraw
 const { cloudBase, cloudTop, cloudCoverage, cloudSigmaE } = pickCloudParameters()
 const cloudSteps = S.lowSpec ? 12 : 16
 // Weather-cell organisation: how far coverage swings between a cell and the lane
@@ -791,6 +796,19 @@ export class TimeSystem {
     p.mountainSteps = L(kA.mountainSteps, kB.mountainSteps, mountainSteps)
     p.forestCoverage = L(kA.forestCoverage, kB.forestCoverage, forestCoverage)
     p.rain = L(kA.rain, kB.rain, rain)
+    p.snow = L(kA.snow, kB.snow, SNOW.fall)
+    p.snowCover = L(kA.snowCover, kB.snowCover, SNOW.cover)
+    p.snowDensity = L(kA.snowDensity, kB.snowDensity, 1.0)
+    p.snowFlakeSize = L(kA.snowFlakeSize, kB.snowFlakeSize, 1.0)
+    p.snowFallSpeed = L(kA.snowFallSpeed, kB.snowFallSpeed, 1.0)
+    p.snowFlutter = L(kA.snowFlutter, kB.snowFlutter, 1.0)
+    p.snowWindDrift = L(kA.snowWindDrift, kB.snowWindDrift, 1.0)
+    p.snowMotionBlur = L(kA.snowMotionBlur, kB.snowMotionBlur, 16)
+    p.snowBokeh = L(kA.snowBokeh, kB.snowBokeh, 1.0)
+    p.snowOpacity = L(kA.snowOpacity, kB.snowOpacity, 0.85)
+    p.snowBacklight = L(kA.snowBacklight, kB.snowBacklight, 1.0)
+    p.snowVisibility = L(kA.snowVisibility, kB.snowVisibility, 700)
+    p.snowShadowTint = L(kA.snowShadowTint, kB.snowShadowTint, 0.55)
     p.seasonDay = L(kA.seasonDay, kB.seasonDay, seasonDay)
     p.wetness = L(kA.wetness, kB.wetness, 0)
     p.lensFlareIntensity = L(kA.lensFlareIntensity, kB.lensFlareIntensity, 0.26)
@@ -947,9 +965,56 @@ export class TimeSystem {
     result.hasStars = period === PERIOD_NIGHT
     result.hasGodRays = period === PERIOD_GOLDEN || period === PERIOD_DAY
 
-    for (const key in this.#overrides) result[key] = this.#overrides[key]
-
+    this.#layerWeather(result)
     return result
+  }
+
+  // Snow reshapes the rest of the weather (deck, fog, grade), so it is applied
+  // here once and every consumer — GPU uniforms, CPU light marches, the panel —
+  // sees the same values. It runs before the overrides so any individual knob
+  // can still be pinned, and the season gate runs after them so no override can
+  // bring snow outside December–March.
+  #layerWeather(p) {
+    const overrides = this.#overrides
+    const gate = snowSeasonGate(overrides.seasonDay ?? p.seasonDay, S.date.getFullYear())
+    this.#applySnowWeather(p, (overrides.snow ?? p.snow) * gate, (overrides.snowCover ?? p.snowCover) * gate)
+    for (const key in overrides) p[key] = overrides[key]
+    const finalGate = snowSeasonGate(p.seasonDay, S.date.getFullYear())
+    p.snow *= finalGate
+    p.snowCover *= finalGate
+  }
+
+  // A snowfall hangs a low, even deck over the meadow: the sun turns into a pale
+  // disc, distance dissolves into fog, and the grade goes cool and soft.
+  #applySnowWeather(p, fall, cover) {
+    if (fall <= 0 && cover <= 0) return
+    const deck = smoothstep(fall / 0.35)
+    p.overcast = Math.max(p.overcast, 0.9 * deck)
+    p.turbidity += fall
+    p.cloudCoverage = lerp(p.cloudCoverage, Math.min(p.cloudCoverage, 0.12), deck)
+    p.chemtrailOpacity *= 1 - deck
+    p.cloudSigmaE = lerp(p.cloudSigmaE, Math.max(p.cloudSigmaE, 0.1), deck)
+    p.cloudBase = lerp(p.cloudBase, Math.min(p.cloudBase, 58), deck)
+    p.cloudTop = Math.max(p.cloudTop, p.cloudBase + 34)
+    p.fogDensity += 0.03 * fall
+    p.fogHeightFalloff += 0.4 * fall
+    p.fogIntensity += 0.3 * fall
+    const fog = p.fogColor
+    const fogLuma = 0.2126 * fog.r + 0.7152 * fog.g + 0.0722 * fog.b
+    const neutral = 0.6 * fall
+    fog.r = lerp(fog.r, fogLuma, neutral)
+    fog.g = lerp(fog.g, fogLuma, neutral)
+    fog.b = lerp(fog.b, fogLuma, neutral)
+    p.godRayIntensity *= 1 - 0.85 * deck
+    p.lensFlareIntensity *= 1 - 0.9 * deck
+    p.colorTemperature = lerp(p.colorTemperature, Math.min(p.colorTemperature, -0.15), 0.7 * deck)
+    p.cgContrast -= 0.08 * fall
+    p.cgSaturation -= 0.2 * fall
+    p.dustIntensity *= 1 - deck
+    // A white field is far brighter than a meadow: lift the bloom threshold so it
+    // does not glow wholesale, and pull exposure back a touch.
+    p.bloomThreshold = lerp(p.bloomThreshold, Math.max(p.bloomThreshold, 1.45), cover)
+    p.cgExposure -= 0.04 * cover
   }
 
   // Pure keyframe value for one parameter, without overrides. #lerpKeyframe
@@ -957,8 +1022,12 @@ export class TimeSystem {
   // afterwards — the camera animator calls this mid-frame while consumers are
   // still holding the current frame's timeInfo.
   rawParam(k) {
-    const raw = this.#lerpKeyframe(this.#solarState().sceneHour)[k]
-    for (const key in this.#overrides) this.#info[key] = this.#overrides[key]
+    const { sceneHour } = this.#solarState()
+    const p = this.#lerpKeyframe(sceneHour)
+    const gate = snowSeasonGate(p.seasonDay, S.date.getFullYear())
+    this.#applySnowWeather(p, p.snow * gate, p.snowCover * gate)
+    const raw = k === "snow" || k === "snowCover" ? p[k] * gate : p[k]
+    this.#layerWeather(this.#lerpKeyframe(sceneHour))
     return raw
   }
 }

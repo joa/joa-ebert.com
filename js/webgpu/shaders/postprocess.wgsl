@@ -59,6 +59,9 @@ struct PostProcessUniforms {
   bikeColor: array<vec4f, 2>, // rgb = radiant colour of each lamp
   fade: f32,                // final multiply: 0 = black
   holdMix: f32,             // weight of the frozen frame a dissolve mixes out
+  snowExtinction: f32,      // 1/wu: falling snow's visibility veil, 0 = none
+  snowCeiling: f32,         // wu: cloud base, where the snow-filled air ends
+  snowVeilColor: vec3f,     // light scattered by the flakes
 }
 
 struct FogUniforms {
@@ -704,6 +707,21 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
     let strength = haze * mix(0.06, 0.65, clamp(frame.sunAboveHorizon * 2.5, 0.0, 1.0));
     // Fade out on blurred pixels so the sharp silhouette isn't re-imposed.
     color = mix(color, aerialColor, strength * (1.0 - dofOverride));
+  }
+
+  // 7.25. Snow veil: the flakes too far or small to draw still scatter light out
+  // of every sightline. Sky pixels look through the snow up to the cloud base, so
+  // the horizon whites out while the zenith only dims.
+  if (pp.snowExtinction > 0.0) {
+    var pathWu: f32;
+    if (isSky) {
+      let rayDir = normalize(worldPosFromDepth(uv, 1.0) - frame.cameraPosition);
+      pathWu = min(max(pp.snowCeiling - frame.cameraPosition.y, 1.0) / max(rayDir.y, 0.01), 6000.0);
+    } else {
+      pathWu = lineariseDepth(rawDepthMain);
+    }
+    let veil = (1.0 - exp(-pp.snowExtinction * pathWu)) * select(1.0 - dofOverride, 1.0, isSky);
+    color = mix(color, pp.snowVeilColor, veil);
   }
 
   // 7.5. Rainbow

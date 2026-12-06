@@ -86,7 +86,7 @@ function lens(fovDeg) {
 const exposure = (from, to = from) => ({ from, to, relative: true })
 const focus = keys => (S.isMobile ? { depthOfField: 0 } : keys)
 
-const CLEAR_SKY = { cloudCoverage: 0, rain: 0, wetness: 0 }
+const CLEAR_SKY = { cloudCoverage: 0, rain: 0, snow: 0, wetness: 0 }
 // Adaptive quality pauses while the intro plays; on phones these march counts
 // would otherwise run at their desktop defaults.
 const MOBILE_BUDGET = { godRaySteps: 32, fogSteps: 8 }
@@ -190,6 +190,7 @@ export function buildIntro({ groundAt, nameIsLit }) {
     params: {
       timeOfDay: { from: detailHour, to: hourToward(detailHour, currentHour()), t0: 0.1, t1: 0.9, ease: "inOutSine" },
       rain: { from: 0, to: "live", t0: 0.5 },
+      snow: { from: 0, to: "live", t0: 0.5 },
       wetness: { from: 0, to: "live", t0: 0.5 },
       // Mobile skips the bike shot, so every intro look is released here too.
       lensZoom: null,

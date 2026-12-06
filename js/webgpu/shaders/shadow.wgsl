@@ -3,6 +3,8 @@
 //
 // Shadow pass for instanced grass blades. Alpha-tested depth-only.
 
+#include "snow.inc.wgsl"
+
 struct FrameUniforms {
   projectionMatrix: mat4x4f,
   viewMatrix: mat4x4f,
@@ -26,6 +28,7 @@ struct FrameUniforms {
   deltaTime: f32,
   cursorWorldPos: vec3f,
   cursorRadius: f32,
+  snowCover: f32,
 }
 
 struct ShadowUniforms {
@@ -70,6 +73,8 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   let xzDist = length(input.grassPosition - frame.cameraPosition);
   let distFact = smoothstep(0.0, 15.0, xzDist);
   grassHeight *= mix(0.6, 1.0, distFact);
+  let wSeed = fract(sin(input.grassRotation * 91.7) * 43758.5453);
+  grassHeight *= snowBladeHeightScale(fract(wSeed * 17.31), frame.snowCover);
   grassBaseWidth = max(grassBaseWidth, 0.06);
 
   let wt = frame.windTime * 0.05;

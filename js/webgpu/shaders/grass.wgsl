@@ -4,6 +4,7 @@
 // Instanced grass blades with Bezier curve wind animation, outputs to G-buffer.
 
 #include "gbuffer.inc.wgsl"
+#include "snow.inc.wgsl"
 
 struct FrameUniforms {
   projectionMatrix: mat4x4f,
@@ -28,6 +29,7 @@ struct FrameUniforms {
   deltaTime: f32,
   cursorWorldPos: vec3f,
   cursorRadius: f32,
+  snowCover: f32,
 }
 
 struct GrassUniforms {
@@ -85,6 +87,8 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   let xzDist = length(grassPosition - frame.cameraPosition);
   let distFactor = smoothstep(0.0, 15.0, xzDist);
   grassHeight *= mix(1.0, 1.4, distFactor);
+  let wSeed = fract(sin(input.grassRotation * 91.7) * 43758.5453);
+  grassHeight *= snowBladeHeightScale(fract(wSeed * 17.31), frame.snowCover);
   grassBaseWidth *= mix(1.0, 2.0, smoothstep(0.25, 5.0, xzDist));
 
   let wt = frame.windTime * 0.05;
@@ -126,7 +130,6 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   // scale (thin & wiry ↔ broad & strappy), a taper-shape exponent, and a gentle
   // longitudinal wobble so no two share a silhouette. Squaring the scale hash
   // skews the population toward slimmer blades, with occasional broad ones.
-  let wSeed = fract(sin(input.grassRotation * 91.7) * 43758.5453);
   let widthScale = mix(0.6, 1.55, wSeed * wSeed);
   let taperPow = mix(0.65, 2.1, fract(wSeed * 7.3));
   let widthWobble = 1.0 + (vnoise1(t * 4.0 + wSeed * 20.0) - 0.5) * 0.30;
@@ -364,5 +367,17 @@ fn fragmentMain(input: FragmentInput) -> GBufferOutput {
     discard;
   }
 
-  return encodeGBuffer(grassColor, MAT_GRASS, input.normal, vec2f(h, 0.0), input.fragCoord.z);
+  // Snow caught on the upper blade, more on some blades than others; far away the
+  // sub-pixel sward averages into the snowfield it stands in.
+  var snowShare = 0.0;
+  if (frame.snowCover > 0.0) {
+    let field = snowCoverage(input.worldPos.xz, 1.0, frame.snowCover);
+    let cap = smoothstep(0.45, 0.9, h) * mix(0.35, 0.85, fract(bSeed * 29.3));
+    let dist = length(input.worldPos - frame.cameraPosition);
+    let far = smoothstep(4.0, 22.0, dist) * 0.9;
+    snowShare = field * max(cap, far);
+    grassColor = mix(grassColor, SNOW_COVER_ALBEDO, snowShare);
+  }
+
+  return encodeGBuffer(grassColor, MAT_GRASS, input.normal, vec2f(h, snowShare), input.fragCoord.z);
 }

@@ -52,7 +52,11 @@ struct DeferredLightingUniforms {
   debugMode: f32,
   emissiveIntensity: f32,
   wetness: f32,
+  snowShadeBlue: f32,  // how blue skylit snow in shade turns (lower under overcast)
 }
+
+// AgX-safe cyan-blue (see CLAUDE.md), the hue skylight gives snow in shade.
+const SNOW_SHADE_HUE: vec3f = vec3f(0.42, 0.58, 0.78) / 0.5583;
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 
@@ -234,6 +238,7 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   let albedo_raw = gAlb.rgb;
   let matID = decodeMatID(gAlb.a);
   let payload = gNrm.ba;
+  let snow = snowShare(decodeMatID(gAlb.a), payload);
 
   let N = decodeNormalOct(gNrm.rg);
 
@@ -266,7 +271,8 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   // Water filling the pores darkens a surface and deepens its colour (the
   // power curve saturates as it darkens); see Material.porosity.
   let wetness = lighting.wetness;
-  let soak = wetness * mat.porosity;
+  // Snow lies on top of the wet: it neither soaks nor carries a water film.
+  let soak = wetness * mat.porosity * (1.0 - snow);
   var albedo = pow(albedo_raw, vec3f(1.0 + 0.5 * soak)) * mix(1.0, 0.6, soak);
 
   // Grass uses view-dependent fake normal for diffuse
@@ -321,10 +327,12 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   // shadows read blue rather than neutral grey, pushed stronger in shadow and on
   // up-facing surfaces (which see more open sky).
   let skyLuma = max(dot(lighting.skyColor, vec3f(0.2126, 0.7152, 0.0722)), 0.001);
-  let coolFill = clamp(lighting.skyColor / skyLuma, vec3f(0.0), vec3f(1.5));
+  let skyFill = clamp(lighting.skyColor / skyLuma, vec3f(0.0), vec3f(1.5));
+  // Snow in shade is lit by the blue sky alone, the classic blue snow shadow.
+  let coolFill = mix(skyFill, SNOW_SHADE_HUE, snow);
   // Blue fill is strongest where the surface is unlit (in shade / facing away
   // from the sun) and on up-facing surfaces that see more open sky.
-  let fillAmt = clamp(mix(0.75, 0.12, sunLit) + 0.12 * NdotUp, 0.0, 0.9);
+  let fillAmt = clamp(mix(0.75, 0.12, sunLit) + 0.12 * NdotUp, 0.0, 0.9) * mix(1.0, lighting.snowShadeBlue, snow);
   // Hemispheric form: up-facing surfaces see more of the open sky dome than
   // down-facing ones, so the skylight fill varies with the surface normal. This
   // is what gives shaded faces their shape instead of reading as a flat wash.
@@ -359,7 +367,7 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   // Specular — physically-based GGX. Roughness derived from the legacy Phong
   // exponent (grass ~0.28, ground ~0.30, text ~0.16); specScale stays the
   // per-material strength control.
-  let waterFilm = wetness * mat.wetGloss;
+  let waterFilm = wetness * mat.wetGloss * (1.0 - snow);
   if (shininess > 0.5 && specScale > 0.0) {
     let dryRoughness = clamp(sqrt(2.0 / (shininess + 2.0)), 0.05, 1.0);
     let roughness = mix(dryRoughness, 0.08, waterFilm);
@@ -367,7 +375,7 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
     let isGrass = matID == MAT_GRASS;
     let ambGate = select(lighting.ambientIntensity, 1.0, isSolid);
     let heightMask = select(1.0, smoothstep(0.2, 0.85, payload.x), isGrass);
-    let specColor = select(vec3f(1.0), vec3f(0.88, 0.97, 0.72), isGrass);
+    let specColor = mix(select(vec3f(1.0), vec3f(0.88, 0.97, 0.72), isGrass), vec3f(1.0), snow);
     color += specColor * sunColor * spec * sunLit * ambGate * heightMask * specScale * (1.0 + 2.0 * waterFilm);
   }
 
@@ -397,14 +405,14 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
     let sheenHeight = smoothstep(0.35, 0.95, payload.x);
     let backlit = pow(max(dot(-L, V), 0.0), 3.0);
     let skySheen = mix(vec3f(1.0), coolFill, 0.5) * skyLuma;
-    color += skySheen * fresnel * sheenHeight * backlit * 0.6 * lit;
+    color += skySheen * fresnel * sheenHeight * backlit * 0.6 * lit * (1.0 - snow);
   }
 
   // SSS
   if (sssStr > 0.0) {
     let forward = pow(max(dot(-L, V), 0.0), 3.0);
     if (matID == MAT_GRASS) {
-      let sssH = smoothstep(0.25, 1.0, payload.x);
+      let sssH = smoothstep(0.25, 1.0, payload.x) * (1.0 - snow);
       color += vec3f(0.95, 0.78, 0.22) * forward * lit * sssStr * lighting.ambientIntensity * sssH;
       let transForward = pow(max(dot(-L, V), 0.0), 8.0);
       color += vec3f(0.6, 0.9, 0.2) * transForward * lit * sssH * 0.4;

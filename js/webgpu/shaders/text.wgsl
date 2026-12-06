@@ -4,6 +4,7 @@
 // Text mesh rendering to G-buffer (MRT). Vertex + fragment combined.
 
 #include "gbuffer.inc.wgsl"
+#include "snow.inc.wgsl"
 
 struct FrameUniforms {
   projectionMatrix: mat4x4f,
@@ -28,6 +29,7 @@ struct FrameUniforms {
   deltaTime: f32,
   cursorWorldPos: vec3f,
   cursorRadius: f32,
+  snowCover: f32,
 }
 
 struct ObjectUniforms {
@@ -145,7 +147,18 @@ fn fragmentMain(input: VertexOutput) -> GBufferOutput {
 
   // Roughness varies with grain (weathered patches are rougher). Carried as the
   // legacy Phong exponent; higher exponent = smoother.
-  let shininess = mix(55.0, 105.0, mottle) * mix(1.0, 0.7, baseAmt);
+  var shininess = mix(55.0, 105.0, mottle) * mix(1.0, 0.7, baseAmt);
 
-  return encodeGBuffer(albedo, MAT_TEXT, flatN, vec2f(shininess / 256.0, 0.0), input.position.z);
+  // Snow settles on the letter tops and the ledges; the faces stay stone. The
+  // lowest band stands in the drift that buries the feet.
+  var snowShare = 0.0;
+  if (frame.snowCover > 0.0) {
+    let settled = snowCoverage(wp.xz * 3.0, flatN.y, frame.snowCover);
+    let drift = (1.0 - smoothstep(0.0, 0.18, wp.y)) * smoothstep(0.2, 0.7, frame.snowCover);
+    snowShare = max(settled, drift);
+    albedo = mix(albedo, SNOW_COVER_ALBEDO * (0.96 + 0.06 * mottle), snowShare);
+    shininess = mix(shininess, 12.0, snowShare);
+  }
+
+  return encodeGBuffer(albedo, MAT_TEXT, flatN, vec2f(shininess / 256.0, snowShare), input.position.z);
 }

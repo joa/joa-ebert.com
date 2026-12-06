@@ -66,11 +66,13 @@ if (!(await hasWebGPU(browser, harnessURL))) {
 try {
   const page = await browser.newPage()
   page.on("pageerror", e => console.error("[shot] page error:", e.message))
+  // SHOT_CONSOLE=1 echoes the page console (GPU validation errors land there).
+  if (process.env.SHOT_CONSOLE) page.on("console", m => console.log(`[page ${m.type()}]`, m.text()))
   await page.setViewport({ width, height, deviceScaleFactor: 1 })
   // Optional season: SHOT_DATE=2026-06-21 shifts the page clock to that day (sun path, moon phase).
   if (process.env.SHOT_DATE) {
     await page.evaluateOnNewDocument(isoDate => {
-      const offsetMs = new Date(`${isoDate}T00:00:00`).getTime() -new Date().setHours(0, 0, 0, 0)
+      const offsetMs = new Date(`${isoDate}T00:00:00`).getTime() - new Date().setHours(0, 0, 0, 0)
       const RealDate = Date
       globalThis.Date = class extends RealDate {
         constructor(...args) {
@@ -96,6 +98,10 @@ try {
     for (const [key, value] of Object.entries(JSON.parse(process.env.OVR))) {
       await page.evaluate(([k, v]) => window.placeholders.setOverride(k, v), [key, value])
     }
+  }
+  // Optional release of the harness's pinned keys: CLR=snow,snowCover shows the date's own weather.
+  for (const key of (process.env.CLR ?? "").split(",").filter(Boolean)) {
+    await page.evaluate(k => window.placeholders.clearOverride(k), key)
   }
   await page.evaluate(n => window.placeholders.awaitFrames(n), WARMUP_FRAMES)
   for (const hour of hours) {

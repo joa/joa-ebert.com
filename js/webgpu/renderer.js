@@ -21,6 +21,7 @@ import {
   invertMatrix4,
   invertMatrix4Into,
   normalizeInto,
+  lerp,
   smoothstep,
   smoothstep2,
   lookAtMatrixInto,
@@ -87,6 +88,23 @@ const SECONDS_PER_DAY = 86400
 // Dust motes at full density. Each is a 1–7 px sprite placed in the vertex
 // shader, so the count costs vertex work only, not overdraw.
 const DUST_MAX_MOTES = S.lowSpec ? 12000 : 40000
+// Snow flakes per camera-centred shell at full intensity (see snow.wgsl). Most
+// are sub-pixel sprites, so the count costs vertex work, not overdraw.
+const SNOW_SHELL_COUNT = S.lowSpec ? 2 : 3
+const SNOW_FLAKES_PER_SHELL = S.lowSpec ? 7000 : 28000
+// Drift wraps on a period that every shell box (8/24/72 × 6/18/54 wu) and every
+// speed class ((12 + k) / 16) divides exactly, so wrapping never moves a flake.
+const SNOW_DRIFT_PERIOD_XZ_WU = 1152
+const SNOW_DRIFT_PERIOD_Y_WU = 864
+const SNOW_WIND_SPEED_WU_PER_SEC = 4
+// A frame hitch (background tab) must not fling the flakes.
+const SNOW_MAX_STEP_SEC = 0.1
+// filmicTonemap()'s AgX inset matrix is entered transposed, so a neutral grey
+// enters AgX as (1.106, 0.933, 0.961) and leaves magenta — the "pale colours go
+// mauve" cast. Snow must read white, so its light is pre-multiplied by the
+// inverse (luma 1). Drop this, and SNOW_AGX_NEUTRAL in the shaders, once the
+// matrix is fixed.
+const SNOW_AGX_NEUTRAL = [0.818, 1.054, 0.999]
 const NEAR = 0.01
 const FAR = 1000
 const MS_TO_SEC = 0.001
@@ -134,6 +152,7 @@ const UNIFORM_SEED = {
 
 const COMPACT_OVERRIDES = Object.freeze({
   rain: 0,
+  snow: 0,
   cloudSteps: 0,
   cloudShadowSteps: 0,
   cloudCoverage: 1,
@@ -261,7 +280,13 @@ export class Renderer {
   #panoSteps = 0
   #panoForestCoverage = Number.NaN
   #panoSeasonDay = Number.NaN
+  #panoSnowCover = Number.NaN
   #rainWetness = Number.NaN
+  #snowDrift = new Float64Array(3)
+  #snowVelocity = new Float64Array(3)
+  // Light reaching the flakes, shared by the flakes and the visibility veil.
+  #snowSkyLight = new Float32Array(3)
+  #snowKeyLight = new Float32Array(3)
   #panoCooldown = 0
   #cloudShadowThisFrame = false
   #cloudSunOcclusion = 1.0
@@ -572,6 +597,7 @@ export class Renderer {
       gpu.depthSampler,
     ])
     bind("fireflyLights", [uniform("fireflyLights"), ...gBuffer])
+    bind("snow", [uniform("snow"), rt.gDepth.view])
     bind("bikeLights", [uniform("bikeLights"), ...gBuffer])
 
     // SSAO ping-pong: index 0 reads ssaoPrev → writes ssao; index 1 the reverse.
@@ -1042,6 +1068,8 @@ export class Renderer {
     f[14] = this.controlsUI?.debugMode ?? this.#debugMode
     f[15] = timeInfo.emissiveIntensity ?? 2.5
     f[16] = ctx.wetness
+    // Under a full overcast the skylight is grey, so snow shadows stay neutral.
+    f[17] = (timeInfo.snowShadowTint / 0.55) * (1 - 0.75 * Math.min(1, timeInfo.overcast))
     this.#uniforms.deferredLighting.write()
   }
 
@@ -1143,6 +1171,7 @@ export class Renderer {
     f[47] = ctx.season.dormancy
     f[48] = (Date.now() / 1000) % SECONDS_PER_DAY
     f[49] = timeInfo.chemtrailPersistence
+    f[50] = ctx.snowCover
     uniforms.write()
   }
 
@@ -1286,7 +1315,22 @@ export class Renderer {
     const holdFits = hold.width === this.canvas.width && hold.height === this.canvas.height
     f[48] = animator?.fade ?? 1
     f[49] = holdFits ? (animator?.holdMix ?? 0) : 0
+    this.#writeSnowVeil(f, ctx, timeInfo)
     this.#uniforms.postprocess.write()
+  }
+
+  // Falling snow scatters light out of every sightline: Koschmieder's visual
+  // range V = 3.912 / σ, with the snowfall rate setting σ (Rasmussen et al., "The
+  // Estimation of Snowfall Rate Using Visibility", J. Appl. Meteor. 38, 1999).
+  // The veil is the light the flakes themselves scatter: a white surface lit by
+  // the same sky and sun. Its luminance follows that light, its hue is neutral.
+  #writeSnowVeil(f, ctx, timeInfo) {
+    f[50] = ctx.snowFall > 0 ? (3.912 / timeInfo.snowVisibility) * ctx.snowFall : 0
+    f[51] = timeInfo.cloudBase
+    const sky = this.#snowSkyLight
+    const key = this.#snowKeyLight
+    const luma = 0.92 * [0.2126, 0.7152, 0.0722].reduce((sum, w, i) => sum + w * (sky[i] + 0.35 * key[i]), 0)
+    for (let i = 0; i < 3; i++) f[52 + i] = luma * SNOW_AGX_NEUTRAL[i]
   }
 
   #writeFrameUniforms(ctx, timeInfo) {
@@ -1423,7 +1467,8 @@ export class Renderer {
       Math.abs(overcast - this.#panoOvercast) < 0.01 &&
       steps === this.#panoSteps &&
       Math.abs(timeInfo.forestCoverage - this.#panoForestCoverage) < 0.01 &&
-      Math.abs(timeInfo.seasonDay - this.#panoSeasonDay) < 0.5
+      Math.abs(timeInfo.seasonDay - this.#panoSeasonDay) < 0.5 &&
+      Math.abs(ctx.snowCover - this.#panoSnowCover) < 0.01
     if (unchanged) return false
     s[0] = sun[0]
     s[1] = sun[1]
@@ -1436,6 +1481,7 @@ export class Renderer {
     this.#panoSteps = steps
     this.#panoForestCoverage = timeInfo.forestCoverage
     this.#panoSeasonDay = timeInfo.seasonDay
+    this.#panoSnowCover = ctx.snowCover
     this.#panoCooldown = 2
     return true
   }
@@ -1580,6 +1626,7 @@ export class Renderer {
       this.#uniforms.particle.write()
       this.#drawInstanced(pass, this.#pipelines.particle, this.#bg.particle, this.#geo.particle, 4, eff.particleCount)
     }
+    this.#drawSnow(pass, ctx, timeInfo)
     this.#drawDust(pass, ctx, timeInfo)
     if (this.#geo.firefly && eff?.fireflyCount && ctx.fireflyFactor > 0) {
       this.#uniforms.fireflySprite.f[0] = ctx.fireflyFactor
@@ -1609,6 +1656,110 @@ export class Renderer {
     pass.setPipeline(this.#pipelines.dust)
     pass.setBindGroup(1, this.#bg.dust)
     pass.draw(4, moteCount)
+  }
+
+  // One draw per shell, far to near, each only as many flakes as the intensity
+  // keeps alive (snow.wgsl fades the last few by rank, so nothing pops).
+  #drawSnow(pass, ctx, timeInfo) {
+    const density = ctx.snowFall ** 0.8 * timeInfo.snowDensity
+    const flakeCount = Math.min(SNOW_FLAKES_PER_SHELL, Math.ceil(SNOW_FLAKES_PER_SHELL * density))
+    if (flakeCount <= 0) return
+    const uniforms = this.#uniforms.snow
+    const { f, dv } = uniforms
+    f.set(this.#snowSkyLight, 0)
+    f[3] = density
+    f.set(this.#snowKeyLight, 4)
+    f[7] = timeInfo.snowFlakeSize
+    const light = ctx.primaryLightDir
+    f[8] = light.x
+    f[9] = light.y
+    f[10] = light.z
+    f[11] = timeInfo.snowBacklight
+    const drift = this.#snowDrift
+    const velocity = this.#snowVelocity
+    for (let i = 0; i < 3; i++) {
+      f[12 + i] = drift[i]
+      f[16 + i] = velocity[i]
+    }
+    f[15] = timeInfo.snowFlutter
+    f[19] = timeInfo.snowMotionBlur * MS_TO_SEC
+    f[20] = S.isMobile ? 0 : timeInfo.snowBokeh
+    f[21] = timeInfo.snowOpacity
+    f[22] = S.lowSpec ? 0 : 0.6 // soft depth fade (wu)
+    dv.setUint32(92, SNOW_FLAKES_PER_SHELL, true)
+    f[25] = 0.9 * timeInfo.bloomThreshold
+    let lightCount = 0
+    // The lamps only show in the snow once daylight fades.
+    const master = (timeInfo.bikeLightCast ?? 1) * (1 - ctx.sunBlend)
+    if (master > 0) {
+      for (const { pos, color, dir, cone, reachScale, intensity } of this.#bikeLights) {
+        const base = 28 + lightCount * 12
+        f[base] = pos[0]
+        f[base + 1] = pos[1]
+        f[base + 2] = pos[2]
+        f[base + 3] = (timeInfo.bikeLightCastRadius ?? 4) * reachScale * 2.5
+        const strength = intensity * master * 0.05
+        f[base + 4] = color[0] * strength
+        f[base + 5] = color[1] * strength
+        f[base + 6] = color[2] * strength
+        f[base + 8] = dir[0]
+        f[base + 9] = dir[1]
+        f[base + 10] = dir[2]
+        f[base + 11] = cone
+        if (++lightCount === 2) break
+      }
+    }
+    dv.setUint32(96, lightCount, true)
+    uniforms.write()
+    pass.setPipeline(this.#pipelines.snow)
+    pass.setBindGroup(1, this.#bg.snow)
+    for (let shell = SNOW_SHELL_COUNT - 1; shell >= 0; shell--) {
+      pass.draw(3, flakeCount, 0, shell * SNOW_FLAKES_PER_SHELL)
+    }
+  }
+
+  #updateSnowLight(ctx, timeInfo) {
+    // The flakes see the whole sky dome, mostly grey cloud while it snows. Same
+    // scale as the deferred skylight (luma = ambientIntensity), a quarter of its hue.
+    const sky = ctx.skyColor
+    const skyLuma = Math.max(0.2126 * sky.r + 0.7152 * sky.g + 0.0722 * sky.b, 1e-3)
+    const ambient = timeInfo.ambientIntensity
+    const skyLight = this.#snowSkyLight
+    skyLight[0] = lerp(1, sky.r / skyLuma, 0.25) * ambient
+    skyLight[1] = lerp(1, sky.g / skyLuma, 0.25) * ambient
+    skyLight[2] = lerp(1, sky.b / skyLuma, 0.25) * ambient
+    // Key light: the sun, warming as it sinks, or the moon; dimmed by the deck.
+    const sunLow = 1 - smoothstep(Math.max(0, ctx.sunDirection[1]) / 0.35)
+    const reach = (ctx.cloudLightOcclusion ?? 1) * (ctx.mountainVisibility ?? 1)
+    const sunShare = ctx.sunBlend
+    const moonShare = (1 - sunShare) * 0.15
+    const keyLight = this.#snowKeyLight
+    keyLight[0] = (sunShare + moonShare * 0.72) * reach
+    keyLight[1] = (sunShare * lerp(0.98, 0.62, sunLow) + moonShare * 0.82) * reach
+    keyLight[2] = (sunShare * lerp(0.95, 0.34, sunLow) + moonShare) * reach
+  }
+
+  // Integrates the shared snow drift in double precision and wraps it (see
+  // SNOW_DRIFT_PERIOD_*). Real time, not sim time: a racing intro clock should
+  // not turn a snowfall into a blizzard.
+  #updateSnowDrift(ctx, timeInfo) {
+    ctx.snowFall = timeInfo.snow
+    ctx.snowCover = timeInfo.snowCover
+    if (ctx.snowFall <= 0) return
+    this.#updateSnowLight(ctx, timeInfo)
+    const wind = this.windSystem.uniforms
+    const windSpeed = wind.windStrength * SNOW_WIND_SPEED_WU_PER_SEC * timeInfo.snowWindDrift
+    const velocity = this.#snowVelocity
+    velocity[0] = wind.windDirection[0] * windSpeed
+    velocity[1] = -timeInfo.snowFallSpeed
+    velocity[2] = wind.windDirection[1] * windSpeed
+    const stepSec = Math.min(ctx.deltaTime * MS_TO_SEC, SNOW_MAX_STEP_SEC)
+    const drift = this.#snowDrift
+    const periods = [SNOW_DRIFT_PERIOD_XZ_WU, SNOW_DRIFT_PERIOD_Y_WU, SNOW_DRIFT_PERIOD_XZ_WU]
+    for (let i = 0; i < 3; i++) {
+      const period = periods[i]
+      drift[i] = (((drift[i] + velocity[i] * stepSec) % period) + period) % period
+    }
   }
 
   #drawInsects(pass, timeInfo, name, factor) {
@@ -1879,6 +2030,7 @@ export class Renderer {
   // Wind, streamed geometry, culling and cursor picking. Returns the mouse ray.
   #updateWorld(ctx, timeInfo) {
     this.windSystem.update(ctx.simDeltaTime, timeInfo)
+    this.#updateSnowDrift(ctx, timeInfo)
     this.#updateGrassTileAnchors(ctx)
     if (this.#flowerField?.update(ctx.cameraPosition[0], ctx.cameraPosition[2])) {
       ctx.queue.writeBuffer(this.#geo.flower.instances, 0, this.#flowerField.data)
@@ -1933,7 +2085,8 @@ export class Renderer {
         this.windSystem.uniforms,
         this.#cloudSunOcclusion
       )
-      ctx.cloudLightOcclusion = this.#cloudSunOcclusion
+      // The march never quite closes a snow deck; a snowfall hides the sun.
+      ctx.cloudLightOcclusion = this.#cloudSunOcclusion * (1 - 0.92 * smoothstep2(0, 0.35, ctx.snowFall))
     }
 
     if (this.boidsSystem && this.#geo.bird) {

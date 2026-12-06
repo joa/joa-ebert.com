@@ -35,9 +35,9 @@ const MAT_EVENT = 7u;
 const MAT_ID_MAX = 7.0;
 
 // Per-pixel payload in gNormal.ba, interpreted per material:
-//   GRASS      b = blade height ratio (0 at root, 1 at tip)
-//   GROUND     b = crevice AO
-//   TEXT       b = shininess / 256
+//   GRASS      b = blade height ratio (0 at root, 1 at tip),  a = snow share
+//   GROUND     b = crevice AO,                                a = snow share
+//   TEXT       b = shininess / 256,                           a = snow share
 //   BIKE       b = shininess / 256,  a = specular scale
 //   BIKE_LAMP  b = emissive strength
 //   EVENT      b = shininess / 256 (specular derived from it)
@@ -73,6 +73,11 @@ fn encodeGBuffer(albedo: vec3f, matID: u32, normal: vec3f, payload: vec2f, ndcDe
     vec4f(encodeNormalOct(normal), payload),
     ndcDepth,
   );
+}
+
+// How much of the pixel is lying snow (see snow.inc.wgsl).
+fn snowShare(matID: u32, payload: vec2f) -> f32 {
+  return select(0.0, payload.y, matID == MAT_GRASS || matID == MAT_GROUND || matID == MAT_TEXT);
 }
 
 fn decodeMatID(albedoAlpha: f32) -> u32 {

@@ -20,9 +20,11 @@ const adaptiveQuality = new AdaptiveQuality()
 // Deterministic captures: quality pinned to the live pipeline's best case
 // (the page URL also carries ?capture, which lifts the device-based quality
 // gates in settings.js and disables camera view bobbing), no rain streaks
-// frozen mid-air.
+// frozen mid-air, and no snow unless a shot asks for it (OVR).
 adaptiveQuality.lockQuality(1)
 timeSystem.setOverride("rain", 0)
+timeSystem.setOverride("snow", 0)
+timeSystem.setOverride("snowCover", 0)
 timeSystem.setOverride("grainStrength", 0)
 timeSystem.setOverride("cloudSteps", 64)
 timeSystem.setOverride("fogSteps", 64)
@@ -35,6 +37,7 @@ window.placeholders = {
   // Force any timeInfo property (fog, DoF, etc.) for a capture, mirroring the
   // debug controls — lets shots exercise non-default looks (e.g. far blur + fog).
   setOverride: (key, value) => timeSystem.setOverride(key, value),
+  clearOverride: key => timeSystem.clearOverride(key),
   // Reposition the idle-drift camera target (debug/inspection captures). The
   // renderer eases toward S.initPos / S.initLookAt each frame, so overriding
   // them (and idleY, which co-drives the settle height) moves the camera once

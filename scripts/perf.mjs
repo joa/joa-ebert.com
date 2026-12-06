@@ -61,6 +61,10 @@ try {
   await page.goto(`${harnessURL}?mode=full&capture&perf`, { waitUntil: "load" })
   await page.evaluate(() => window.placeholders.ready)
   await page.evaluate(h => window.placeholders.setHour(h), hour)
+  // Optional timeInfo overrides, as in shot.mjs: OVR='{"snow":1,"snowCover":1}'
+  for (const [key, value] of Object.entries(JSON.parse(process.env.OVR ?? "{}"))) {
+    await page.evaluate(([k, v]) => window.placeholders.setOverride(k, v), [key, value])
+  }
   await page.evaluate(n => window.placeholders.awaitFrames(n), FRAMES)
   await page.close()
 } finally {
