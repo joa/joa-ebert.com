@@ -86,7 +86,8 @@ function lens(fovDeg) {
 const exposure = (from, to = from) => ({ from, to, relative: true })
 const focus = keys => (S.isMobile ? { depthOfField: 0 } : keys)
 
-const CLEAR_SKY = { cloudCoverage: 0, rain: 0, snow: 0, wetness: 0 }
+// cloudCoverage is the clear share of the sky: 1 is cloudless.
+const CLEAR_SKY = { cloudCoverage: 1, rain: 0, snow: 0, wetness: 0 }
 // Adaptive quality pauses while the intro plays; on phones these march counts
 // would otherwise run at their desktop defaults.
 const MOBILE_BUDGET = { godRaySteps: 32, fogSteps: 8 }
