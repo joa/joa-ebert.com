@@ -91,9 +91,6 @@ const LENS_COC: f32 = 0.006;
 // Flutter wavelengths are (54 / 16) / n wu of fall, so the drift wrap is exact.
 const FLUTTER_WAVELENGTH: f32 = 3.375;
 const SNOW_ALBEDO: f32 = 0.92;
-// Pre-compensates filmicTonemap()'s transposed AgX inset so white reads white
-// (see SNOW_AGX_NEUTRAL in renderer.js).
-const SNOW_AGX_NEUTRAL: vec3f = vec3f(0.818, 1.054, 0.999);
 const FORWARD_PHASE_G: f32 = 0.6;                   // ice crystals scatter strongly forward
 
 // One triangle enclosing the [-1, 1]² sprite square: three vertex invocations
@@ -233,7 +230,7 @@ fn vertexMain(@builtin(vertex_index) vertexIndex: u32, @builtin(instance_index) 
   let keyDir = snow.keyLightDir;
   let phase = min(henyeyGreenstein(dot(-keyDir, toEye), FORWARD_PHASE_G) * 4.0 * PI, 4.0);
   let key = snow.keyLight * (0.35 + 0.2 * keyDir.y + phase * snow.backlight * 0.5);
-  var color = SNOW_ALBEDO * SNOW_AGX_NEUTRAL * (snow.skyLight + key + lampLight(pos, toEye)) * tumble;
+  var color = SNOW_ALBEDO * (snow.skyLight + key + lampLight(pos, toEye)) * tumble;
   // Bloom thresholds one tap: a 1–2 px flake above it would flicker as it moves.
   // Only defocused discs, spread over many pixels, may glow.
   let ceiling = mix(snow.smallFlakeCeil, 3.0, smoothstep(4.0, 12.0, spritePx));

@@ -151,6 +151,9 @@ fn preethamSky(dir: vec3f, sunDir: vec3f) -> vec3f {
   return mix(clear, oc, clamp(sky.overcast, 0.0, 1.0));
 }
 
+// Clear-sky horizon in high sun: pale, close to white, still blue.
+const CLEAR_HORIZON_BLUE: vec3f = vec3f(0.62, 0.74, 0.92);
+
 fn atmosphere(dir: vec3f) -> vec3f {
   let sunDir = normalize(frame.sunDirection);
   let sunElev = sunDir.y;
@@ -160,15 +163,15 @@ fn atmosphere(dir: vec3f) -> vec3f {
     return nightSky;
   }
   let daySky = preethamSky(dir, sunDir);
-  // Two problems make the physical sky read purple: Preetham chromaticity trends
-  // magenta, and the near-white keyframe horizon color rotates toward violet
-  // under AgX. So build a clean blue gradient here — a rich zenith easing to a
-  // cyan-leaning (AgX-safe) horizon — and anchor the physical sky strongly to it.
-  let horizonBlue = vec3f(0.42, 0.58, 0.78);
-  let refSky = mix(horizonBlue, sky.zenithColor, pow(elevation, 0.6));
-  // Anchor hard toward blue when the sun is high (where Preetham reads purple),
-  // but release it near the horizon so golden-hour warmth survives.
+  // Preetham chromaticity trends magenta, so build a clean gradient here, a rich
+  // zenith easing to a pale horizon, and anchor the physical sky to it. While the
+  // sun is high the horizon is a fixed pale blue (the keyframes start blending
+  // toward sunset hours early); the keyframe horizon takes over as it drops.
+  // Anchor hard when the sun is high (where Preetham reads purple), but release
+  // it near the horizon so golden-hour warmth survives.
   let highSun = smoothstep(0.12, 0.35, sunElev);
+  let horizonRef = mix(sky.horizonColor, CLEAR_HORIZON_BLUE, highSun);
+  let refSky = mix(horizonRef, sky.zenithColor, pow(elevation, 0.5));
   // Preetham is brightest and most purple right at the horizon; when the sun is
   // high, push the anchor to near-full there to erase the residual purple strip
   // along the mountain line. Gated by highSun so low-sun warmth is untouched.
@@ -972,8 +975,7 @@ fn renderMountains(ro: vec3f, rd: vec3f, sunDir: vec3f) -> vec4f {
     normal = foliageNormal(tree.normal, pos);
     // Snow dusts the up-facing crowns; flanks and the shaded interior stay dark.
     let dusted = sky.snowCover * 0.5 * smoothstep(0.3, 0.9, normal.y);
-    // (Snow white pre-tinted against the transposed AgX inset, see snow.inc.wgsl.)
-    foliage = vec4f(mix(tree.albedo, vec3f(0.72, 0.93, 0.88), dusted), 1.0);
+    foliage = vec4f(mix(tree.albedo, vec3f(0.88), dusted), 1.0);
     foliageFacing = normal;
     leafy = tree.leafy;
   } else {

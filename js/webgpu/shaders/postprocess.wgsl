@@ -148,11 +148,12 @@ fn agxContrastApprox(x: vec3f) -> vec3f {
 }
 
 fn filmicTonemap(colorIn: vec3f) -> vec3f {
-  // Rec.709 → AgX working space (inset) and back (outset).
+  // Rec.709 → AgX working space (inset) and back (outset). mat3x3f takes
+  // columns: each matrix's rows sum to 1, so neutral grey stays neutral.
   let inset = mat3x3f(
-    vec3f(0.856627153315983, 0.0951212405381588, 0.0482516061458583),
-    vec3f(0.137318972929847, 0.761241990602591, 0.101439036467562),
-    vec3f(0.11189821299995, 0.0767994186031903, 0.811302368396859),
+    vec3f(0.856627153315983, 0.137318972929847, 0.11189821299995),
+    vec3f(0.0951212405381588, 0.761241990602591, 0.0767994186031903),
+    vec3f(0.0482516061458583, 0.101439036467562, 0.811302368396859),
   );
   let outset = mat3x3f(
     vec3f(1.1271005818144368, -0.1413297634984383, -0.14132976349843826),
@@ -701,9 +702,9 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   // 7. Aerial perspective
   if (rawDepthMain < 0.9999) {
     let haze = 1.0 - exp(-max(lineariseDepth(rawDepthMain) - 8.0, 0.0) * 0.022);
-    // AgX-safe cyan-blue base (pale near-white blues rotate to mauve under AgX);
-    // fogColor kept at a low weight so time-of-day tint survives without purpling.
-    let aerialColor = mix(vec3f(0.42, 0.58, 0.78), pp.fogColor, 0.15);
+    // The sky's horizon blue (sky-common atmosphere()), with a little fogColor so
+    // the time-of-day tint survives.
+    let aerialColor = mix(vec3f(0.5, 0.6, 0.8), pp.fogColor, 0.15);
     let strength = haze * mix(0.06, 0.65, clamp(frame.sunAboveHorizon * 2.5, 0.0, 1.0));
     // Fade out on blurred pixels so the sharp silhouette isn't re-imposed.
     color = mix(color, aerialColor, strength * (1.0 - dofOverride));

@@ -99,12 +99,6 @@ const SNOW_DRIFT_PERIOD_Y_WU = 864
 const SNOW_WIND_SPEED_WU_PER_SEC = 4
 // A frame hitch (background tab) must not fling the flakes.
 const SNOW_MAX_STEP_SEC = 0.1
-// filmicTonemap()'s AgX inset matrix is entered transposed, so a neutral grey
-// enters AgX as (1.106, 0.933, 0.961) and leaves magenta — the "pale colours go
-// mauve" cast. Snow must read white, so its light is pre-multiplied by the
-// inverse (luma 1). Drop this, and SNOW_AGX_NEUTRAL in the shaders, once the
-// matrix is fixed.
-const SNOW_AGX_NEUTRAL = [0.818, 1.054, 0.999]
 const NEAR = 0.01
 const FAR = 1000
 const MS_TO_SEC = 0.001
@@ -1330,7 +1324,7 @@ export class Renderer {
     const sky = this.#snowSkyLight
     const key = this.#snowKeyLight
     const luma = 0.92 * [0.2126, 0.7152, 0.0722].reduce((sum, w, i) => sum + w * (sky[i] + 0.35 * key[i]), 0)
-    for (let i = 0; i < 3; i++) f[52 + i] = luma * SNOW_AGX_NEUTRAL[i]
+    f.fill(luma, 52, 55)
   }
 
   #writeFrameUniforms(ctx, timeInfo) {

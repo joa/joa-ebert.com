@@ -56,7 +56,7 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   let nx = hmData.g * 2.0 - 1.0;
   let nz = hmData.b * 2.0 - 1.0;
   let ny = sqrt(max(0.0, 1.0 - nx * nx - nz * nz));
-  let worldPos = vec4f(input.position.x, h + snowBlanketHeight(input.position.xz, frame.snowCover), input.position.z, 1.0);
+  let worldPos = vec4f(input.position.x, h + snowSurfaceHeightCoarse(input.position.xz, frame.snowCover), input.position.z, 1.0);
   return VertexOutput(
     frame.projectionMatrix * frame.viewMatrix * worldPos,
     input.texCoord,
@@ -156,9 +156,10 @@ fn fragmentMain(input: VertexOutput) -> GBufferOutput {
     snowShare = snowCoverage(xz, input.normal.y, frame.snowCover);
     let grain = snowNoise(xz * 40.0) * 0.5 + snowNoise(xz * 9.0) * 0.5;
     base = mix(base, SNOW_COVER_ALBEDO * (0.95 + 0.07 * grain), snowShare);
-    let swell = vec2f(snowNoise(xz * 0.9 + 1.7), snowNoise(xz * 0.9 + 8.3)) - 0.5;
-    normal = normalize(mix(bumpN, normalize(input.normal + vec3f(swell.x, 0.0, swell.y) * 0.25), snowShare));
-    creviceAO = mix(creviceAO, 1.0, snowShare);
+    normal = normalize(mix(bumpN, snowSurfaceNormal(xz, input.normal, frame.snowCover), snowShare));
+    // The hollows between the mounds see a little less of the sky.
+    let hollow = mix(0.9, 1.0, smoothstep(0.3, 0.6, snowTussock(xz)));
+    creviceAO = mix(creviceAO, hollow, snowShare);
   }
 
   return encodeGBuffer(base, MAT_GROUND, normal, vec2f(creviceAO, snowShare), input.position.z);

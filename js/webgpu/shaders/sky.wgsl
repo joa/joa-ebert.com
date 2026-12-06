@@ -238,8 +238,8 @@ fn renderClouds(rayOrigin: vec3f, rayDir: vec3f, sunDir: vec3f, sunY: f32, noise
                 * (0.72 + 0.28 * hgBoost) * 1.05
                 * topSoften;
 
-    // Light bounced around inside the cloud loses most of the sky's tint, and
-    // the pale keyframe horizon blue is the one AgX turns mauve — half-desaturate.
+    // Light bounced around inside the cloud loses most of the sky's tint, so
+    // half-desaturate it.
     let skyFill = sky.zenithColor * (0.12 + 0.28 * relH)
                 + sky.horizonColor * (0.15 + 0.18 * (1.0 - relH));
     let Lambient = mix(vec3f(dot(skyFill, vec3f(0.2126, 0.7152, 0.0722))), skyFill, 0.5);
@@ -611,7 +611,7 @@ fn fragmentMain(input: SkyVertexOutput) -> @location(0) vec4f {
   // Dawn/dusk band. Keyed to the sun's true elevation: golden hour lives within
   // ~6° of the horizon and is gone by ~13° (sin 0.22). A winter noon sun at
   // northern latitudes only climbs to ~16°, so a band peaking any higher turns
-  // the whole winter day into a mauve dusk (orange mixed into blue, then AgX).
+  // the whole winter day into a mauve dusk (orange mixed into blue).
   let sunEl = frame.sunDirection.y;
   let dawnBandW = smoothstep(-0.20, 0.02, sunEl) * (1.0 - smoothstep(0.08, 0.22, sunEl));
   let dawnBand = smoothstep(-0.08, 0.22, dir.y) * (1.0 - smoothstep(0.22, 0.55, dir.y));

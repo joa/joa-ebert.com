@@ -88,7 +88,7 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   let distFactor = smoothstep(0.0, 15.0, xzDist);
   grassHeight *= mix(1.0, 1.4, distFactor);
   let wSeed = fract(sin(input.grassRotation * 91.7) * 43758.5453);
-  grassHeight *= snowBladeHeightScale(fract(wSeed * 17.31), frame.snowCover);
+  grassHeight *= snowBladeHeightScale(grassPosition.xz, fract(wSeed * 17.31), frame.snowCover);
   grassBaseWidth *= mix(1.0, 2.0, smoothstep(0.25, 5.0, xzDist));
 
   let wt = frame.windTime * 0.05;

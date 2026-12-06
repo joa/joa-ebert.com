@@ -55,8 +55,14 @@ struct DeferredLightingUniforms {
   snowShadeBlue: f32,  // how blue skylit snow in shade turns (lower under overcast)
 }
 
-// AgX-safe cyan-blue (see CLAUDE.md), the hue skylight gives snow in shade.
-const SNOW_SHADE_HUE: vec3f = vec3f(0.42, 0.58, 0.78) / 0.5583;
+// Clear-sky horizon blue (as in sky-common atmosphere()), normalized to luma 1:
+// the hue skylight gives snow in shade.
+const SNOW_SHADE_HUE: vec3f = vec3f(0.5, 0.6, 0.8) / 0.5933;
+// High summer sun, about 5500 K: direct sunlight is warmer than the noon sky.
+const SUN_HIGH_COLOR: vec3f = vec3f(1.0, 0.95, 0.87);
+// Skylight fill keeps a share of the sky's hue: open shade reads blue, but the
+// sky's full saturation would tint every shaded blade teal.
+const SKY_FILL_SATURATION: f32 = 0.65;
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 
@@ -319,7 +325,7 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   // Outdoor light is two-toned: a warm direct sun plus a cool blue skylight that
   // fills the shadows. The sun warms as it drops toward the horizon (golden hour).
   let sunLow = (1.0 - smoothstep(0.0, 0.35, frame.sunDirection.y)) * frame.sunAboveHorizon;
-  let sunColor = mix(vec3f(1.0, 0.99, 0.97), vec3f(1.0, 0.62, 0.34), sunLow);
+  let sunColor = mix(SUN_HIGH_COLOR, vec3f(1.0, 0.62, 0.34), sunLow);
 
   // Ambient — geometry shadow bleeds into the ambient floor so contrast survives
   // high ambientIntensity settings (without this, shadow/lit ratio collapses to ~17%).
@@ -327,7 +333,7 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   // shadows read blue rather than neutral grey, pushed stronger in shadow and on
   // up-facing surfaces (which see more open sky).
   let skyLuma = max(dot(lighting.skyColor, vec3f(0.2126, 0.7152, 0.0722)), 0.001);
-  let skyFill = clamp(lighting.skyColor / skyLuma, vec3f(0.0), vec3f(1.5));
+  let skyFill = mix(vec3f(1.0), clamp(lighting.skyColor / skyLuma, vec3f(0.0), vec3f(1.5)), SKY_FILL_SATURATION);
   // Snow in shade is lit by the blue sky alone, the classic blue snow shadow.
   let coolFill = mix(skyFill, SNOW_SHADE_HUE, snow);
   // Blue fill is strongest where the surface is unlit (in shade / facing away
