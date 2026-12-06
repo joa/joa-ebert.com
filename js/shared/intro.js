@@ -96,7 +96,7 @@ const CLEAR_SKY = { cloudCoverage: 1, rain: 0, snow: 0, wetness: 0 }
 // at their desktop defaults.
 const BUDGET = S.isMobile
   ? { godRaySteps: 32, fogSteps: 8 }
-  : { renderScale: 0.75, grassDenseDensity: 0.6, cloudSteps: 10, cloudShadowSteps: 2, fogSteps: 8 }
+  : { renderScale: 0.75, grassDenseDensity: 0.6, cloudSteps: 10, cloudShadowSteps: 2 }
 // The last shot opens on the live sky over the whole field: the widest view
 // with real clouds, so it marches them more coarsely.
 const WIDE_SKY_BUDGET = S.isMobile ? {} : { cloudSteps: 6, cloudShadowSteps: 1, shadowGrassDensity: 0.5 }

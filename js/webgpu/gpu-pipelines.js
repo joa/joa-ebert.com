@@ -65,9 +65,11 @@ const PASS_ENTRIES = {
   bloomUp: BLOOM_STEP,
   // uniform, scene, depth, shadow map, cloud shadow
   godrays: [uniform(F), tex2d(F), texDepth(F), texDepth(F), tex2d(F), samp(F), sampCompare(F)],
+  // fog uniform, depth, noise
+  fog: [uniform(F), texDepth(F), tex3d(F), samp(F)],
   dofCoc: [uniform(F), tex2d(F), texDepth(F), tex2d(F), samp(F), tex2d(F)],
   dofBlur: [uniform(F), tex2d(F), samp(F)],
-  // scene, depth, bloom, god rays, ao, gAlbedo, fog uniform, noise, dof, dissolve hold frame
+  // scene, depth, bloom, god rays, ao, gAlbedo, fog uniform, noise, dof, dissolve hold frame, fog march
   postprocess: [
     uniform(F),
     tex2d(F),
@@ -85,6 +87,7 @@ const PASS_ENTRIES = {
     uniform(F),
     tex3d(F),
     samp(F),
+    tex2d(F),
     tex2d(F),
     tex2d(F),
   ],
@@ -258,6 +261,7 @@ export function createAllPipelines(device, presentationFormat) {
     bloomDown: { shader: "bloom-down.wgsl", groups: ["empty", "bloomDown"], targets: bloom },
     bloomUp: { shader: "bloom-up.wgsl", groups: ["empty", "bloomUp"], targets: target(bloom[0].format, ADDITIVE_BLEND) }, // prettier-ignore
     godrays: { shader: "godrays.wgsl", groups: ["frame", "godrays"], targets: ao },
+    fog: { shader: "fog.wgsl", groups: ["frame", "fog"], targets: dof },
     dofCoc: { shader: "dof-coc.wgsl", groups: ["empty", "dofCoc"], targets: dof },
     dofBlur: { shader: "dof-blur.wgsl", groups: ["empty", "dofBlur"], targets: dof },
     postprocess: { shader: "postprocess.wgsl", groups: ["frame", "postprocess"], targets: target(presentationFormat) }, // prettier-ignore

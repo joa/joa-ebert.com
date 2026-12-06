@@ -64,24 +64,6 @@ struct PostProcessUniforms {
   snowVeilColor: vec3f,     // light scattered by the flakes
 }
 
-struct FogUniforms {
-  fogColor: vec3f,
-  fogDensity: f32,
-  fogHeightFalloff: f32,
-  fogIntensity: f32,
-  fogQuality: f32,
-  fogSteps: u32,
-  fogWindDir: vec2f,
-  fogWindStrength: f32,
-  fireflyCount: u32,
-  fireflyFactor: f32,
-  fireflyLightRadius: f32,
-  fogPad: vec2f,
-  fireflyData: array<vec4f, 32>,
-  bikePos: vec4f,   // xyz = headlight world pos, w = reach (0 = off)
-  bikeColor: vec4f, // rgb = beam colour, w = fog scatter intensity
-  bikeDir: vec4f,   // xyz = world beam axis (normalised), w = cos(cone half-angle)
-}
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 @group(1) @binding(0) var<uniform> pp: PostProcessUniforms;
@@ -98,11 +80,15 @@ struct FogUniforms {
 @group(1) @binding(11) var gAlbedoTex: texture_2d<f32>;
 @group(1) @binding(12) var gAlbedoSampler: sampler;
 @group(1) @binding(13) var<uniform> fog: FogUniforms;
-@group(1) @binding(14) var ppNoiseTex: texture_3d<f32>;
-@group(1) @binding(15) var ppNoiseSampler: sampler;
+@group(1) @binding(14) var noiseTex: texture_3d<f32>;
+@group(1) @binding(15) var noiseSampler: sampler;
 @group(1) @binding(16) var dofBlurTex: texture_2d<f32>;
 // Canvas-sized copy of a presented frame; 1×1 when no dissolve is running.
 @group(1) @binding(17) var holdTex: texture_2d<f32>;
+// Half-res fog march (fog.wgsl): rgb in-scattered light, a transmittance.
+@group(1) @binding(18) var fogTex: texture_2d<f32>;
+
+#include "fog.inc.wgsl"
 
 struct FullscreenVertexOutput {
   @builtin(position) position: vec4f,
@@ -368,7 +354,7 @@ fn lensDirtMask(uv: vec2f) -> f32 {
   let specks = lensSpecks(p, 0.09, 0.05, 3.1) * 0.7 + lensSpecks(p, 0.03, 0.2, 7.7);
   // Smudge: a few noise features (the texture tiles 32 per unit) stretched along a diagonal wipe.
   let wipe = vec2f(p.x + p.y * 0.6, p.y - p.x * 0.6);
-  let smear = textureSampleLevel(ppNoiseTex, ppNoiseSampler, vec3f(wipe.x * 0.035, wipe.y * 0.11, 0.37), 0.0).r;
+  let smear = textureSampleLevel(noiseTex, noiseSampler, vec3f(wipe.x * 0.035, wipe.y * 0.11, 0.37), 0.0).r;
   let smudge = smoothstep(0.55, 0.85, smear) * 0.35;
   return specks + smudge;
 }
@@ -467,146 +453,46 @@ fn bikeLensFlare(uv: vec2f) -> vec3f {
   return flare * pp.bikeParams.z;
 }
 
-// Fog (inlined from fog pass)
+// Fog
+//
+// The volumetric march runs at half resolution (fog.wgsl). A plain bilinear
+// upsample would bleed sky fog over grass silhouettes and vice versa, so this
+// is a joint bilateral upsample (Kopf et al., "Joint Bilateral Upsampling",
+// SIGGRAPH 2007): each of the four nearest fog texels is weighted by bilinear
+// position and by how close the depth it was marched against is to this
+// pixel's. Where none match (a blade thinner than a fog texel), the closest
+// depth wins outright — nearest-depth upsampling (Bavoil, "Fast Rendering of
+// Opacity-Mapped Particles", NVIDIA 2010).
 
-fn fogNoise3(p: vec3f) -> f32 {
-  return textureSampleLevel(ppNoiseTex, ppNoiseSampler, p / 32.0, 0.0).r;
-}
+const FOG_DEPTH_SIGMA: f32 = 0.1; // relative depth difference over which a texel's weight falls by 1/e
 
-fn fogFbm3(p_in: vec3f) -> f32 {
-  var v: f32 = 0.0;
-  var a: f32 = 0.5;
-  var p = p_in;
-  for (var i: i32 = 0; i < 2; i++) {
-    v += a * fogNoise3(p);
-    p = p * 2.1 + vec3f(1.7, 9.2, 3.4);
-    a *= 0.5;
-  }
-  return v;
-}
-
-fn fogDensityAt(pos: vec3f) -> f32 {
-  let y = pos.y;
-  let ceilH = 1.0 + fog.fogHeightFalloff * 1.33;
-  let topFade = ceilH * 0.75;
-  let heightFactor = smoothstep(-0.3, 0.4, y) * (1.0 - smoothstep(topFade, ceilH, y));
-  if (heightFactor < 0.005) {
-    return 0.0;
-  }
-  let windDrift = vec3f(fog.fogWindDir.x, 0.0, fog.fogWindDir.y)
-                * fog.fogWindStrength * frame.time * 0.8;
-  let np = pos * 0.35 + windDrift;
-  var n = fogFbm3(np);
-  n = smoothstep(0.15, 0.85, n);
-  return fog.fogDensity * fog.fogIntensity * heightFactor * n * 0.35;
-}
-
-fn fogOpticalDepth(camPos: vec3f, fragPos: vec3f) -> f32 {
-  let D = fog.fogDensity * fog.fogIntensity;
-  let ceilH = 1.0 + fog.fogHeightFalloff * 1.33;
-  let k = 1.0 / ceilH;
-  let dist = length(fragPos - camPos);
-  let camY = max(camPos.y, 0.0);
-  let fragY = max(fragPos.y, 0.0);
-  let dy = abs(fragY - camY);
-  var optical: f32;
-  if (k < 0.001) {
-    optical = D * dist;
-  } else {
-    let camDens = exp(-k * camY);
-    let fragDens = exp(-k * fragY);
-    optical = D * abs(camDens - fragDens) * dist / (k * max(dy, 0.001));
-  }
-  return optical * 0.08;
-}
-
-fn ppRayMarchFog(camPos: vec3f, fragPos: vec3f, isSkyFog: bool, noiseUV: vec2f) -> vec4f {
-  let MAX_DIST: f32 = 80.0;
-  var rayDir: vec3f;
-  var totalDist: f32;
-  if (isSkyFog) {
-    rayDir = normalize(fragPos - camPos);
-    totalDist = MAX_DIST;
-  } else {
-    rayDir = fragPos - camPos;
-    totalDist = min(length(rayDir), MAX_DIST);
-    rayDir = normalize(rayDir);
-  }
-  let stepSize = totalDist / f32(fog.fogSteps);
-  let jitter = ppRand(noiseUV + fract(frame.time * 17.37)) * stepSize;
-  let cosTheta = dot(rayDir, normalize(frame.sunDirection));
-  let sunGlow = pow(max(cosTheta, 0.0), 6.0);
-  let sunColor = vec3f(1.0, 0.84, 0.50);
-  // Ambient fog warms toward amber when the sun is low — scattered sunlight tints the whole fog mass
-  let sunLow = (1.0 - smoothstep(0.0, 0.35, frame.sunDirection.y)) * frame.sunAboveHorizon;
-  let warmAmbient = mix(vec3f(0.93, 0.95, 0.97), vec3f(1.0, 0.88, 0.62), sunLow * 0.55);
-  let ambientFog = mix(warmAmbient, fog.fogColor, 0.25);
-  let phaseColor = mix(ambientFog, sunColor,
-                       clamp(sunGlow * 0.65 * frame.sunAboveHorizon, 0.0, 1.0));
-  // Prefilter fireflies to those whose light sphere the ray actually passes
-  // through — one closest-approach test per firefly, instead of a distance test
-  // per firefly per march step (32 × 32 in the worst case). The list holds all
-  // 32 slots, so the march output is bit-identical to testing every firefly:
-  // a capped list would drop whole light spheres for angular sectors of rays,
-  // which reads as hard-edged wedges in the fog.
-  var nearIdx: array<u32, 32>;
-  var nearCount = 0u;
-  if (fog.fireflyCount > 0u && fog.fireflyFactor > 0.0) {
-    let r = max(fog.fireflyLightRadius, 0.001);
-    for (var fi = 0u; fi < min(fog.fireflyCount, 32u); fi++) {
-      if (fog.fireflyData[fi].w <= 0.001) { continue; }
-      let toF = fog.fireflyData[fi].xyz - camPos;
-      let tc = dot(toF, rayDir);
-      if (tc < -r || tc > totalDist + r) { continue; }
-      let d2 = dot(toF, toF) - tc * tc;
-      if (d2 >= r * r) { continue; }
-      nearIdx[nearCount] = fi;
-      nearCount++;
+fn upsampleFog(uv: vec2f, rawDepth: f32) -> vec4f {
+  let lowSize = textureDimensions(fogTex);
+  let depthSize = textureDimensions(depthTex);
+  let z = lineariseDepth(rawDepth);
+  let p = uv * vec2f(lowSize) - 0.5;
+  let base = vec2i(floor(p));
+  let f = fract(p);
+  var sum = vec4f(0.0);
+  var weightSum = 0.0;
+  var nearest = vec4f(0.0, 0.0, 0.0, 1.0);
+  var nearestDz = 1e30;
+  for (var i = 0; i < 4; i++) {
+    let offset = vec2i(i & 1, i >> 1);
+    let low = clamp(base + offset, vec2i(0), vec2i(lowSize) - 1);
+    let fogTexel = textureLoad(fogTex, low, 0);
+    let lowZ = lineariseDepth(textureLoad(depthTex, fogDepthTexel(low, lowSize, depthSize), 0));
+    let dz = abs(lowZ - z) / z;
+    let bilinear = select(1.0 - f.x, f.x, offset.x == 1) * select(1.0 - f.y, f.y, offset.y == 1);
+    let w = bilinear * exp(-dz / FOG_DEPTH_SIGMA);
+    sum += fogTexel * w;
+    weightSum += w;
+    if (dz < nearestDz) {
+      nearestDz = dz;
+      nearest = fogTexel;
     }
   }
-  var transmittance: f32 = 1.0;
-  var inScattered = vec3f(0.0);
-  let fireflyColor = vec3f(0.55, 1.0, 0.25);
-  for (var i: i32 = 0; i < i32(fog.fogSteps); i++) {
-    let t = jitter + f32(i) * stepSize;
-    let pos = camPos + rayDir * t;
-    let sigma = fogDensityAt(pos);
-    if (sigma > 0.0005) {
-      let stepT = exp(-sigma * stepSize);
-      inScattered += transmittance * phaseColor * sigma * stepSize;
-      let invRadius = 1.0 / max(fog.fireflyLightRadius, 0.001);
-      for (var ni = 0u; ni < nearCount; ni++) {
-        let ffPos = fog.fireflyData[nearIdx[ni]].xyz;
-        let ffBright = fog.fireflyData[nearIdx[ni]].w;
-        let d = length(ffPos - pos);
-        if (d >= fog.fireflyLightRadius) { continue; }
-        let atten = 1.0 - d * invRadius;
-        inScattered += transmittance * fireflyColor
-                     * (atten * atten) * ffBright
-                     * fog.fireflyFactor * sigma * stepSize;
-      }
-      // Headlight beam: a cone of scattered halogen light carving through the fog.
-      let bikeReach = fog.bikePos.w;
-      if (bikeReach > 0.0) {
-        let toL = fog.bikePos.xyz - pos;
-        let d = length(toL);
-        if (d < bikeReach) {
-          let Ld = toL / max(d, 1e-4);
-          let cd = dot(-Ld, fog.bikeDir.xyz);
-          let coneCos = fog.bikeDir.w;
-          let inner = mix(coneCos, 1.0, 0.35);
-          let spot = smoothstep(coneCos, inner, cd);
-          let atten = 1.0 - d / bikeReach;
-          inScattered += transmittance * fog.bikeColor.rgb
-                       * (atten * atten) * spot
-                       * fog.bikeColor.w * sigma * stepSize;
-        }
-      }
-      transmittance *= stepT;
-      if (transmittance < 0.005) { break; }
-    }
-  }
-  return vec4f(inScattered, transmittance);
+  return select(nearest, sum / weightSum, nearestDz < FOG_DEPTH_SIGMA && weightSum > 1e-4);
 }
 
 @fragment
@@ -684,7 +570,7 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   if (fog.fogIntensity > 0.0) {
     var fogVal: vec4f;
     if (fog.fogQuality > 0.5) {
-      fogVal = ppRayMarchFog(frame.cameraPosition, worldPosFromDepth(uv, rawDepthMain), isSky, uv);
+      fogVal = upsampleFog(uv, rawDepthMain);
     } else {
       let worldPos = worldPosFromDepth(uv, rawDepthMain);
       let transmission = exp(-fogOpticalDepth(frame.cameraPosition, worldPos));

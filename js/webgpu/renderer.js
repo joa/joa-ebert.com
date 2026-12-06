@@ -647,6 +647,8 @@ export class Renderer {
       gpu.depthSampler,
     ])
 
+    bind("fog", [uniform("fog"), ctx.depthView, this.#tex.noise.view, gpu.linearRepeat])
+
     // DoF: the CoC pass reads the full-res scene + depth into dofDown, the blur
     // pass gathers dofDown into dofBlur. Both bind the shared dof uniform.
     const ao = S.lowSpec ? rt.ssao : rt.ssaoBlur
@@ -672,6 +674,7 @@ export class Renderer {
       gpu.linearRepeat,
       rt.dofBlur.view,
       this.#holdFrame.view,
+      rt.fog.view,
     ])
   }
 
@@ -762,6 +765,7 @@ export class Renderer {
     clear(rt.ssaoBlur, CLEAR_WHITE)
     clear(rt.bloomExtract, CLEAR_BLACK)
     clear(rt.godRay, CLEAR_BLACK)
+    clear(rt.fog, CLEAR_BLACK)
     // a=0 so a stale DoF read composites as fully-sharp before the first write.
     clear(rt.dofBlur, CLEAR_TRANSPARENT)
     this.#ctx.device.queue.submit([encoder.finish()])
@@ -1232,6 +1236,8 @@ export class Renderer {
     dv.setUint32(44, factor > 0 && eff ? (eff.fireflyCount ?? 0) : 0, true)
     f[12] = factor
     f[13] = timeInfo.fireflyLightRadius
+    f[14] = this.#renderTargets?.fog.width ?? 1
+    f[15] = this.#renderTargets?.fog.height ?? 1
 
     const head = this.#bikeLights[0]
     const beam = (timeInfo.bikeLightBeam ?? 1.0) * (timeInfo.bikeLightCast ?? 1.0)
@@ -1867,6 +1873,20 @@ export class Renderer {
     })
   }
 
+  // Mirrors the fog branch in postprocess.wgsl, which upsamples the march only
+  // when fogIntensity > 0 and fogQuality > 0.5 (otherwise analytic fog, inline).
+  #fogMarched(timeInfo) {
+    return timeInfo.fogQuality > 0.5 && timeInfo.fogIntensity + timeInfo.rain * 0.5 > 0
+  }
+
+  #renderFogPass(encoder) {
+    const rt = this.#renderTargets
+    if (!rt || !this.#bg.fog) return
+    this.#blit(encoder, rt.fog, this.#pipelines.fog, this.#bg.frame, this.#bg.fog, {
+      timestampWrites: this.#profiler?.pass("fog"),
+    })
+  }
+
   // Half-res depth of field: signed-CoC downsample → hexagonal bokeh gather.
   // Composited against the sharp scene in postprocess by the gather's blend alpha.
   #renderDofPass(encoder) {
@@ -2171,6 +2191,7 @@ export class Renderer {
     // lamps, fireflies); the threshold already excludes the dark sky.
     if (isActive(timeInfo.bloomIntensity)) scoped("bloom", () => this.#renderBloomPass(encoder, timeInfo))
     if (isActive(timeInfo.godRayIntensity)) scoped("godrays", () => this.#renderGodRaysPass(encoder, timeInfo))
+    if (this.#fogMarched(timeInfo)) scoped("fog", () => this.#renderFogPass(encoder))
     if (timeInfo.depthOfField > 0) scoped("dof", () => this.#renderDofPass(encoder))
 
     if (this.#renderTargets && this.#bg.postprocess) {

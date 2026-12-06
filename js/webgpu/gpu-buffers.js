@@ -591,6 +591,8 @@ export function createRenderTargets(gpu, width, height) {
     bloomExtract: makeRT(hw, hh, bloomFormat),
     bloomMips,
     godRay: makeRT(hw, hh),
+    // Volumetric fog march: rgb in-scattered light, a transmittance.
+    fog: makeRT(hw, hh, "rgba16float"),
     // Half-res DoF: signed-CoC downsample → bokeh gather. rgba16float holds the
     // signed CoC (and unclamped colour) without banding.
     dofDown: makeRT(dofW, dofH, "rgba16float"),

@@ -295,7 +295,7 @@
 //   ssaoIntensity: f32,
 // }
 
-// Fog — bound by the post-process pass at binding 13
+// Fog — bound by the fog march pass (binding 0) and the post-process pass (binding 13)
 // struct FogUniforms {
 //   fogColor:           vec3f,             // offset   0
 //   fogDensity:         f32,               // offset  12
@@ -308,7 +308,7 @@
 //   fireflyCount:       u32,               // offset  44
 //   fireflyFactor:      f32,               // offset  48
 //   fireflyLightRadius: f32,               // offset  52
-//   fogPad:             vec2f,             // offset  56
+//   fogTargetSize:      vec2f,             // offset  56: half-res fog march target (px)
 //   fireflyData:        array<vec4f, 32>,  // offset  64: xyz position, w brightness
 //   bikePos:            vec4f,             // offset 576: xyz headlight, w reach (0 = off)
 //   bikeColor:          vec4f,             // offset 592: rgb beam, w scatter intensity
