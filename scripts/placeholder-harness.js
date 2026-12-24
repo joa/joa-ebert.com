@@ -29,6 +29,26 @@ timeSystem.setOverride("grainStrength", 0)
 timeSystem.setOverride("cloudSteps", 64)
 timeSystem.setOverride("fogSteps", 64)
 
+// The renderer skips animation frames while the GPU is busy, but submits exactly once per frame it renders.
+let submitCount = 0
+const submit = GPUQueue.prototype.submit
+GPUQueue.prototype.submit = function (commandBuffers) {
+  submitCount++
+  return submit.call(this, commandBuffers)
+}
+
+// Upper ends of the debug panel's ranges: far past any live budget, for stills that may take their time.
+const STILL_QUALITY = {
+  mountainSteps: 96,
+  cloudSteps: 64,
+  cloudShadowSteps: 16,
+  fogSteps: 64,
+  godRaySteps: 256,
+  shadowGrassDensity: 1,
+  grassDenseDensity: 1,
+  renderScale: 1,
+}
+
 const renderer = new Renderer(canvas, mode, { timeSystem, adaptiveQuality, controlsUI: null })
 
 window.placeholders = {
@@ -38,6 +58,11 @@ window.placeholders = {
   // debug controls — lets shots exercise non-default looks (e.g. far blur + fog).
   setOverride: (key, value) => timeSystem.setOverride(key, value),
   clearOverride: key => timeSystem.clearOverride(key),
+  // AdaptiveQuality caps the step counts even when locked at 1, so it has to be off for these to count.
+  useStillQuality: () => {
+    adaptiveQuality.enabled = false
+    for (const [key, value] of Object.entries(STILL_QUALITY)) timeSystem.setOverride(key, value)
+  },
   // Reposition the idle-drift camera target (debug/inspection captures). The
   // renderer eases toward S.initPos / S.initLookAt each frame, so overriding
   // them (and idleY, which co-drives the settle height) moves the camera once
@@ -55,5 +80,11 @@ window.placeholders = {
     new Promise(resolve => {
       const step = n => (n <= 0 ? resolve() : requestAnimationFrame(() => step(n - 1)))
       step(count)
+    }),
+  awaitRenderedFrames: count =>
+    new Promise(resolve => {
+      const targetCount = submitCount + count
+      const poll = () => (submitCount >= targetCount ? resolve() : requestAnimationFrame(poll))
+      poll()
     }),
 }

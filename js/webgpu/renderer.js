@@ -137,8 +137,9 @@ const TEXT_CENTRE_X = 2.9
 const BIKE_TEXT_X = 1.5
 const BIKE_CLEARANCE_WU = 1.6
 
-// Column slices a mountain panorama re-bake is spread over, one per frame.
-const PANO_BAKE_SLICES = 32
+// Column slices a mountain panorama re-bake is spread over, one per frame. Captures jump
+// between hours and need the new panorama at once, not a smooth frame rate.
+const PANO_BAKE_SLICES = S.isCapture ? 1 : 32
 
 const CLEAR_TRANSPARENT = Object.freeze({ r: 0, g: 0, b: 0, a: 0 })
 const CLEAR_BLACK = Object.freeze({ r: 0, g: 0, b: 0, a: 1 })

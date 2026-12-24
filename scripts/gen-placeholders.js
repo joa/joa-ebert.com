@@ -14,12 +14,15 @@ import { resolve } from "path"
 import puppeteer from "puppeteer"
 import sharp from "sharp"
 import { shaderBundlePlugin } from "../vite.config.js"
+import { startPageClockOn } from "./page-clock.js"
 
 const APP_DIR = resolve(import.meta.dirname, "..")
 const OUT_DIR = resolve(APP_DIR, "assets", "placeholders")
 const HOURS = 24
+// Placeholders ship all year, so they show one fixed late-summer day: no calendar events, no winter light.
+const CAPTURE_DATE = "2026-08-22"
 const WARMUP_FRAMES = 120
-const SETTLE_FRAMES = 45
+const SETTLE_FRAMES = 24
 const WEBP_QUALITY = 85
 
 // Captures are supersampled: rendered at SUPERSAMPLE times the shipped size
@@ -100,20 +103,33 @@ async function hasWebGPU(browser, harnessURL) {
   return ok
 }
 
+async function launchWebGPUBrowser() {
+  for (const headless of [true, false]) {
+    const browser = await launchBrowser(headless)
+    if (await hasWebGPU(browser, harnessURL)) return browser
+    await browser.close()
+    if (headless)
+      console.warn("[gen-placeholders] no WebGPU adapter in headless Chrome, retrying with a visible window")
+  }
+  throw new Error("no WebGPU adapter available in Chrome")
+}
+
 async function openHarness(browser, harnessURL, device, viewport, mode) {
   const page = await browser.newPage()
   page.on("pageerror", error => console.error(`[gen-placeholders] ${device.name} page error:`, error.message))
   await page.setViewport({ ...viewport, deviceScaleFactor: device.outputScale * SUPERSAMPLE })
   if (device.userAgent) await page.setUserAgent(device.userAgent)
+  await startPageClockOn(page, CAPTURE_DATE)
   await page.goto(`${harnessURL}?mode=${mode}&capture`, { waitUntil: "load" })
   await page.evaluate(() => window.placeholders.ready)
-  await page.evaluate(n => window.placeholders.awaitFrames(n), WARMUP_FRAMES)
+  await page.evaluate(() => window.placeholders.useStillQuality())
+  await page.evaluate(n => window.placeholders.awaitRenderedFrames(n), WARMUP_FRAMES)
   return page
 }
 
 async function captureShot(page, device, viewport, hour, name) {
   await page.evaluate(h => window.placeholders.setHour(h), hour)
-  await page.evaluate(n => window.placeholders.awaitFrames(n), SETTLE_FRAMES)
+  await page.evaluate(n => window.placeholders.awaitRenderedFrames(n), SETTLE_FRAMES)
   const png = await page.screenshot({ type: "png" })
   await sharp(png)
     .resize(viewport.width * device.outputScale, viewport.height * device.outputScale, { kernel: "lanczos3" })
@@ -148,24 +164,21 @@ const server = await createServer({
 await server.listen()
 const harnessURL = new URL(HARNESS_PATH, server.resolvedUrls.local[0]).href
 
-let browser = await launchBrowser(true)
-if (!(await hasWebGPU(browser, harnessURL))) {
-  console.warn("[gen-placeholders] no WebGPU adapter in headless Chrome, retrying with a visible window")
-  await browser.close()
-  browser = await launchBrowser(false)
-  if (!(await hasWebGPU(browser, harnessURL))) {
+// Each device gets its own browser: Chrome throttles the frames of background tabs.
+async function captureInOwnBrowser(device) {
+  const browser = await launchWebGPUBrowser()
+  try {
+    await captureDevice(browser, harnessURL, device)
+  } finally {
     await browser.close()
-    await server.close()
-    throw new Error("no WebGPU adapter available in Chrome")
   }
 }
 
 try {
-  for (const device of DEVICES) {
-    await captureDevice(browser, harnessURL, device)
-  }
+  const results = await Promise.allSettled(DEVICES.map(captureInOwnBrowser))
+  const failure = results.find(({ status }) => status === "rejected")
+  if (failure) throw failure.reason
 } finally {
-  await browser.close()
   await server.close()
 }
 
