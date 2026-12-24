@@ -5,6 +5,7 @@
 
 #include "gbuffer.inc.wgsl"
 #include "snow.inc.wgsl"
+#include "grass-blade.inc.wgsl"
 
 struct FrameUniforms {
   projectionMatrix: mat4x4f,
@@ -38,12 +39,16 @@ struct GrassUniforms {
   alphaThreshold: f32,
   dewAmount: f32,
   dormancy: f32,
+  droop: f32,
+  photoDetail: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 @group(1) @binding(0) var<uniform> grass: GrassUniforms;
 @group(1) @binding(1) var windNoiseTex: texture_2d<f32>;
 @group(1) @binding(2) var windNoiseSampler: sampler;
+@group(1) @binding(3) var bladePhotoTex: texture_2d<f32>;
+@group(1) @binding(4) var bladePhotoSampler: sampler;
 
 struct VertexInput {
   @location(0) position: vec3f,
@@ -112,17 +117,20 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   let p0 = vec3f(0.0, 0.0, 0.0);
   let p1 = vec3f(0.0, grassHeight * 0.3, 0.0);
   let midWind = windAmount * 0.5;
-  let p2 = vec3f(
+  var p2 = vec3f(
     midWind * normalizedWind.x * 0.7,
     grassHeight * 0.7,
     midWind * normalizedWind.y * 0.7,
   );
-  let p3 = vec3f(
+  var p3 = vec3f(
     windAmount * normalizedWind.x,
     grassHeight,
     windAmount * normalizedWind.y,
   );
 
+  let droop = bladeDroop(input.grassRotation, wSeed, grassHeight, grass.droop);
+  p2 += droop.mid;
+  p3 += droop.tip;
   let curvePos = cubicBezier(p0, p1, p2, p3, t);
 
   // Per-blade width character. A shared (1 - t*t) taper on every blade is the
@@ -223,9 +231,21 @@ fn vnoise1(x: f32) -> f32 {
 
 const BAYER = array<i32, 16>(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
 
+const PHOTO_BLADES = 8.0;
+
+// Veins, blemishes, pale bases and straw tips of a photographed blade, as a tint
+// around 1. Each blade picks one of the straightened scans in blades.webp.
+fn bladePhotoTint(u: f32, h: f32, seed: f32) -> vec3f {
+  let column = floor(fract(seed * 17.77) * PHOTO_BLADES);
+  let acrossBlade = select(u, 1.0 - u, fract(seed * 61.7) > 0.5);
+  let uv = vec2f((column + mix(0.06, 0.94, acrossBlade)) / PHOTO_BLADES, 1.0 - h);
+  return textureSample(bladePhotoTex, bladePhotoSampler, uv).rgb * 2.0;
+}
+
 @fragment
 fn fragmentMain(input: FragmentInput) -> GBufferOutput {
   let h = input.height;
+  let photoTint = bladePhotoTint(input.texCoord.x, h, input.bladeSeed);
 
   let tDist = input.tuft.x;
   let cellSeed = input.tuft.y;
@@ -236,12 +256,13 @@ fn fragmentMain(input: FragmentInput) -> GBufferOutput {
   let isDark = smoothstep(0.10, 0.25, cellSeed) * (1.0 - isDry);
   let isLush = smoothstep(0.40, 0.58, cellSeed) * (1.0 - isDry) * (1.0 - isDark);
 
-  // Fresh-lawn greens. Green channel stays high (so it never greys out under the
-  // bright midday fill) but red is pulled down: the old tip (148,185,78) had an
-  // r:g ratio of ~0.8 — a chartreuse/hay yellow. Real grass sits near 0.6.
-  var baseCol = vec3f(60.0 / 255.0, 101.0 / 255.0, 49.0 / 255.0);
-  var midCol = vec3f(74.0 / 255.0, 119.0 / 255.0, 56.0 / 255.0);
-  var tipCol = vec3f(116.0 / 255.0, 175.0 / 255.0, 84.0 / 255.0);
+  // Meadow greens, measured on scanned grass (Poly Haven grass_medium_01): its
+  // clumps average (85, 91, 42), a red:green ratio above 0.9. The living palette
+  // sits a little greener because the dry clumps, straw tips and yellowed blades
+  // below add their own red. Ratios near 0.6 read as plastic turf.
+  var baseCol = vec3f(74.0 / 255.0, 92.0 / 255.0, 40.0 / 255.0);
+  var midCol = vec3f(82.0 / 255.0, 113.0 / 255.0, 43.0 / 255.0);
+  var tipCol = vec3f(124.0 / 255.0, 161.0 / 255.0, 68.0 / 255.0);
   // Winter grass stops growing and dulls to a dark olive: less chlorophyll
   // (green drops toward red), and the pale fresh tips are the first to go.
   baseCol = mix(baseCol, vec3f(50.0 / 255.0, 72.0 / 255.0, 42.0 / 255.0), dormancy);
@@ -250,7 +271,7 @@ fn fragmentMain(input: FragmentInput) -> GBufferOutput {
 
   // Dry clumps read as muted straw/tan (green pulled down), not bright neon
   // yellow — real dead grass is desaturated, not luminous.
-  let dryShift = vec3f(0.05, -0.05, -0.08);
+  let dryShift = vec3f(0.05, -0.02, -0.03);
   let lushShift = vec3f(-0.02, 0.04, 0.00);
   let darkDim = 1.0 - isDark * 0.18;
   // Per-blade random seeds, decorrelated from one another and from the clump
@@ -307,7 +328,7 @@ fn fragmentMain(input: FragmentInput) -> GBufferOutput {
   // neighbours (canopy shading above, age differences), a strong cue for depth.
   grassColor *= mix(0.84, 1.14, bBright);
 
-  grassColor *= 0.98;
+  grassColor *= mix(vec3f(1.0), photoTint, grass.photoDetail);
 
   // Morning dew: blueish-white tint concentrated at blade tips. On a dormant
   // (winter) morning the dew is hoar frost instead: a whiter, denser rime that

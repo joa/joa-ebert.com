@@ -10,9 +10,9 @@
 // - Render targets: G-buffer MRT, HDR scene, SSAO ping-pong, bloom mips, god ray
 
 import { BIRD_COUNT } from "../shared/boids-system.js"
-import { FLOWER_COUNT, FLOWER_STRIDE } from "../shared/flower-field.js"
+import { DANDELION_CAPACITY, FLOWER_CAPACITY, FLOWER_STRIDE } from "../shared/flower-field.js"
 import { smoothstep } from "../shared/math-utils.js"
-import { loadGLB } from "../shared/glb-loader.js"
+import { loadGLB, loadGLBNodes } from "../shared/glb-loader.js"
 import S from "../shared/settings.js"
 
 // Constants (mirrored from WebGL renderer)
@@ -164,15 +164,71 @@ export function initFlowerBuffers(gpu) {
   const indices = new Uint16Array([0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7])
   const V = GPUBufferUsage.VERTEX
   // Interleaved instances: [posX,posY,posZ, rotation,scale,kind,seed] — updated on tile scroll
-  const instances = gpu.createBuffer(FLOWER_COUNT * FLOWER_STRIDE * 4, V | GPUBufferUsage.COPY_DST)
+  const instances = gpu.createBuffer(FLOWER_CAPACITY * FLOWER_STRIDE * 4, V | GPUBufferUsage.COPY_DST)
   return {
     instances,
     streams: [gpu.createBuffer(verts, V), instances],
     indices: gpu.createBuffer(indices, GPUBufferUsage.INDEX),
     indexFormat: "uint16",
     indexCount: indices.length,
-    instanceCount: FLOWER_COUNT,
+    instanceCount: 0,
   }
+}
+
+// One mesh per dandelion variant, scaled to unit height so the instance scale
+// means the same as it does for the cards.
+export async function initDandelionBuffers(gpu) {
+  const V = GPUBufferUsage.VERTEX
+  const variants = await loadGLBNodes("/assets/plants/dandelion.glb")
+  return variants.map(({ positions, normals, uvs, indices }) => {
+    const heightM = positions.reduce((max, v, i) => (i % 3 === 1 ? Math.max(max, v) : max), 0)
+    const instances = gpu.createBuffer(DANDELION_CAPACITY * FLOWER_STRIDE * 4, V | GPUBufferUsage.COPY_DST)
+    const unitPositions = positions.map(v => v / heightM)
+    return {
+      instances,
+      streams: [...[unitPositions, normals, uvs].map(data => gpu.createBuffer(data, V)), instances],
+      indices: gpu.createBuffer(indices, GPUBufferUsage.INDEX),
+      indexFormat: indices instanceof Uint32Array ? "uint32" : "uint16",
+      indexCount: indices.length,
+      instanceCount: 0,
+    }
+  })
+}
+
+// Plant Photos
+// ############
+
+const PHOTO_MIP_LEVELS = 5
+
+// A 1×1 stand-in, so the first frames need not wait for the photos.
+export function createPlaceholderPhoto(gpu, rgba) {
+  const usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  return gpu.createTexture2D(1, 1, "rgba8unorm", usage, new Uint8Array(rgba))
+}
+
+export async function loadPhotoTexture(gpu, url) {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`${url}: ${response.status}`)
+  const blob = await response.blob()
+  const decode = resize =>
+    createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none", ...resize })
+  const base = await decode()
+  const { width, height } = base
+  const texture = gpu.device.createTexture({
+    label: url,
+    size: [width, height],
+    format: "rgba8unorm",
+    mipLevelCount: PHOTO_MIP_LEVELS,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+  })
+  for (let mipLevel = 0; mipLevel < PHOTO_MIP_LEVELS; mipLevel++) {
+    const size = [width >> mipLevel, height >> mipLevel]
+    const image =
+      mipLevel === 0 ? base : await decode({ resizeWidth: size[0], resizeHeight: size[1], resizeQuality: "medium" })
+    gpu.queue.copyExternalImageToTexture({ source: image }, { texture, mipLevel, premultipliedAlpha: false }, size)
+    image.close()
+  }
+  return texture
 }
 
 // Ground Buffers

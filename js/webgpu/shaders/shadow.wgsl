@@ -4,6 +4,7 @@
 // Shadow pass for instanced grass blades. Alpha-tested depth-only.
 
 #include "snow.inc.wgsl"
+#include "grass-blade.inc.wgsl"
 
 struct FrameUniforms {
   projectionMatrix: mat4x4f,
@@ -33,7 +34,7 @@ struct FrameUniforms {
 
 struct ShadowUniforms {
   alphaThreshold: f32,
-  pad: vec3f,
+  droop: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
@@ -99,16 +100,19 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
 
   let p0 = vec3f(0.0, 0.0, 0.0);
   let p1 = vec3f(0.0, grassHeight * 0.3, 0.0);
-  let p2 = vec3f(
+  var p2 = vec3f(
     windAmount * 0.35 * nWind.x,
     grassHeight * 0.7,
     windAmount * 0.35 * nWind.y,
   );
-  let p3 = vec3f(
+  var p3 = vec3f(
     windAmount * nWind.x,
     grassHeight,
     windAmount * nWind.y
   );
+  let droop = bladeDroop(input.grassRotation, wSeed, grassHeight, shadow.droop);
+  p2 += droop.mid;
+  p3 += droop.tip;
   let curvePos = cubicBezier(p0, p1, p2, p3, t);
 
   let width = grassBaseWidth * (1.0 - t * t) * 1.5;

@@ -98,7 +98,7 @@ WGSL shaders live in `js/webgpu/shaders/` and are bundled via the `wgslShaderBun
 | `controls-ui.js`      | Debug panel driven by `PARAMS` array                                                                          |
 | `settings.js`         | Static device/feature detection (`S.isMobile`, `S.model`, etc.)                                               |
 | `math-utils.js`       | Matrix math, quaternion ops, `smoothstep`, `normalize`, etc.                                                  |
-| `glb-loader.js`       | Minimal GLB/glTF mesh loader (positions, normals, indices)                                                    |
+| `glb-loader.js`       | Minimal GLB/glTF mesh loader (positions, normals, uvs, indices; reads `KHR_mesh_quantization`)                |
 | `intro.js`            | `buildIntro()` — "First Light" opening shot list, with a sun-elevation → clock-hour solver                    |
 
 **Content (blog, pages)** is managed by Hugo (`content/`, `layouts/`). The dev server runs Hugo and Vite concurrently; the production build runs `vite build && hugo --minify`.
@@ -112,6 +112,13 @@ Quaternion orientation (canonical source of truth). `#yaw`, `#pitch`, `#roll` Eu
 ## Time System (`js/shared/time-system.js`)
 
 Keyframe lerp in `#lerpKeyframe()`. For optional per-keyframe properties, use `kA.prop ?? fallback` in the lerp call — no need to add the field to every keyframe. `setOverrideTime()` wraps with a while-loop to handle floating-point edge cases. `lerpTime()` uses shortest-arc delta (if delta > 12 subtract 24, if < -12 add 24) to interpolate correctly through midnight. Scroll wheel scrubs time via passive listener; disabled when `header.classList.contains("canvas-expanded")`.
+
+## Meadow plants
+
+- **Blades** are procedural geometry with a scanned tint. `grass-blade.inc.wgsl` holds the rest-pose droop, shared by the G-buffer and shadow passes. `blades.webp` stores eight straightened photo blades as a tint around mid-grey, so the seasonal palette in `grass.wgsl` keeps control of the hue.
+- **Flowers** (`flower-field.js`): clover and seed puffs are painted crossed cards; dandelion blooms and grass seed heads are camera-facing cards from `plants.webp` (`flower.wgsl`). Blooms within `NEAR_TILES` are scanned meshes instead (`dandelion.wgsl`). Plants must be taller than the blades (`SCALE_BY_KIND`) or the sward buries them.
+- Plant photos stream in after init (`Renderer#loadPlants`); 1×1 placeholders stand in until then.
+- **Assets are generated.** `node scripts/build-plant-assets.mjs` rebuilds `assets/plants/` from the Poly Haven scans (CC0); `node scripts/optimize-bike.mjs <export.glb>` rebuilds `assets/roadbike.glb`. Do not simplify the bike: any error bound that saves size distorts the spokes.
 
 ## Controls UI (`js/shared/controls-ui.js`)
 

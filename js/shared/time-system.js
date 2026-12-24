@@ -65,6 +65,10 @@ const grassHeightFactor = 0.6
 // (BLADES_DENSE / BLADES_SPARSE in gpu-buffers.js) draws a fraction, so its
 // blades keep their full width or the field looks bare.
 const grassWidthFactor = S.lowSpecTBDR ? 1.0 : 0.3
+const grassDroop = 0.9
+const grassBladeShading = 0.55
+const grassPhotoDetail = 0.7
+const seedHeads = 0.7
 const flowerSway = 0.6
 const flowerAlpha = 0.77
 const respiratoryRate = 12
@@ -821,6 +825,10 @@ export class TimeSystem {
     p.lensDirtIntensity = L(kA.lensDirtIntensity, kB.lensDirtIntensity, 0.25)
     p.grassHeightFactor = L(kA.grassHeightFactor, kB.grassHeightFactor, grassHeightFactor)
     p.grassWidthFactor = L(kA.grassWidthFactor, kB.grassWidthFactor, grassWidthFactor)
+    p.grassDroop = L(kA.grassDroop, kB.grassDroop, grassDroop)
+    p.grassBladeShading = L(kA.grassBladeShading, kB.grassBladeShading, grassBladeShading)
+    p.grassPhotoDetail = L(kA.grassPhotoDetail, kB.grassPhotoDetail, grassPhotoDetail)
+    p.seedHeads = L(kA.seedHeads, kB.seedHeads, seedHeads)
     p.flowerSway = L(kA.flowerSway, kB.flowerSway, flowerSway)
     p.flowerAlpha = L(kA.flowerAlpha, kB.flowerAlpha, flowerAlpha)
     p.grassCulling = L(kA.grassCulling, kB.grassCulling, 1.0)

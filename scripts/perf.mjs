@@ -3,8 +3,9 @@
 // Usage: node scripts/perf.mjs [hour] [width] [height]
 import { createServer } from "vite"
 import puppeteer from "puppeteer"
+import { resolve } from "path"
 
-const APP_DIR = "C:/Users/joaeb/code/joa-ebert.com"
+const APP_DIR = resolve(import.meta.dirname, "..")
 const { shaderBundlePlugin } = await import("../vite.config.js")
 
 const hour = parseFloat(process.argv[2] ?? "12")

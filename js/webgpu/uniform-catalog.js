@@ -71,9 +71,9 @@
 // Shadow pass (grass alpha cutout)
 // struct ShadowUniforms {
 //   alphaThreshold: f32,
-//   pad:            vec3f,
+//   droop:          f32,   // same as the grass pass
 // }
-// Struct 16 bytes, buffer 32. Textures: windNoise + sampler.
+// Struct 8 bytes, buffer 32. Textures: windNoise + sampler.
 
 // Grass pass
 // struct GrassUniforms {
@@ -82,17 +82,21 @@
 //   alphaThreshold:    f32,
 //   dewAmount:         f32,  // 0 = none, 1 = full dew (morning tint at blade tips)
 //   dormancy:          f32,  // offset 16: 0 midsummer → 1 midwinter, see season.js
-// }                          // size 20 → 32
-// Textures: windNoise + sampler.
+//   droop:             f32,  // rest-pose bend, 0 = straight blades
+//   photoDetail:       f32,  // strength of the photographed blade texture
+// }                          // size 28 → 32
+// Textures: windNoise + sampler, blades.webp + sampler.
 
-// Flower pass
+// Flower pass (cards and dandelion meshes)
 // struct FlowerUniforms {
 //   sway:           f32,
 //   alphaThreshold: f32,
 //   heightFactor:   f32,   // follows grassHeightFactor so flowers scale with grass
 //   bloom:          f32,   // share of flowers in bloom, see season.js
-// }
-// Textures: windNoise + sampler.
+//   seedHeads:      f32,   // share of grass seed heads shown
+//   dormancy:       f32,   // dries the seed heads to straw
+// }                        // size 24 → 32
+// Textures: windNoise + sampler, plants.webp or dandelion.webp + sampler.
 
 // Ground pass — no uniform buffer; heightmap texture + sampler only.
 
@@ -123,7 +127,8 @@
 //   emissiveIntensity:   f32,   // bike head/tail lamp glow multiplier
 //   wetness:             f32,   // offset 64: 0 dry → 1 soaked (lags rain, see Renderer#updateWetness)
 //   snowShadeBlue:       f32,   // offset 68: blue of skylit snow in shade (snowShadowTint × clear sky)
-// }                             // size 72 → 80
+//   bladeShading:        f32,   // offset 72: grass diffuse normal, 0 = straight up → 1 = blade normal
+// }                             // size 76 → 80
 // Textures: gAlbedo, gNormal, gDepth, shadowMap, cloudShadow + comparison sampler.
 
 // Firefly lights pass (fullscreen additive)
@@ -388,7 +393,7 @@ export const UNIFORM_BYTES = {
   cloudShadow: 64,
   shadow: 32,
   grass: 32,
-  flower: 16,
+  flower: 32,
   bird: 32,
   deferredLighting: 80,
   fireflyLights: 528,

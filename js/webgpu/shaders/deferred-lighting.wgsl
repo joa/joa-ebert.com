@@ -53,6 +53,7 @@ struct DeferredLightingUniforms {
   emissiveIntensity: f32,
   wetness: f32,
   snowShadeBlue: f32,  // how blue skylit snow in shade turns (lower under overcast)
+  bladeShading: f32,   // how far grass diffuse follows the blade normal rather than up
 }
 
 // Clear-sky horizon blue (as in sky-common atmosphere()), normalized to luma 1:
@@ -281,10 +282,12 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   let soak = wetness * mat.porosity * (1.0 - snow);
   var albedo = pow(albedo_raw, vec3f(1.0 + 0.5 * soak)) * mix(1.0, 0.6, soak);
 
-  // Grass uses view-dependent fake normal for diffuse
+  // Pure blade normals alias into noise, a pure up vector lights every blade
+  // alike. Blades are two-sided, so the normal is flipped toward the viewer.
   var diffN = N;
   if (matID == MAT_GRASS) {
-    diffN = normalize(mix(vec3f(0.0, 1.0, 0.0), V, 0.15));
+    let facingN = select(-N, N, dot(N, V) >= 0.0);
+    diffN = normalize(mix(vec3f(0.0, 1.0, 0.0), facingN, lighting.bladeShading));
   }
 
   let NdotL = max(dot(diffN, L), 0.0);
@@ -470,7 +473,7 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   // Color temperature (skip at neutral to avoid per-pixel coefficient computation)
   if (abs(lighting.colorTemperature) > 0.001) {
     let isGrass = matID == MAT_GRASS;
-    let rCoeff = select(0.06, 0.10, isGrass);
+    let rCoeff = select(0.06, 0.07, isGrass);
     let gCoeff = select(0.03, 0.05, isGrass);
     let bCoeff = select(0.06, 0.10, isGrass);
     if (lighting.colorTemperature > 0.0) {

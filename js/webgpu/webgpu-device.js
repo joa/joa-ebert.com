@@ -79,6 +79,7 @@ export class WebGPUDevice {
     this.linearClamp = samp("linear", "clamp-to-edge")
     this.linearRepeat = samp("linear", "repeat")
     this.nearestClamp = samp("nearest", "clamp-to-edge")
+    this.trilinearClamp = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" })
     this.depthSampler = d.createSampler({ magFilter: "linear", minFilter: "linear", compare: "less" })
   }
 

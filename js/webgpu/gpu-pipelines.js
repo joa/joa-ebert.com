@@ -31,13 +31,14 @@ const sampCompare = visibility => samp(visibility, "comparison")
 // Shared entry lists — one layout object is created per pass name, but passes
 // with identical shapes describe them once here.
 const WIND_READER = [uniform(VF), tex2d(V), samp(V)]
+const PLANT_PASS = [...WIND_READER, tex2d(F), samp(F)] // + the pass's photo texture
 const GBUFFER_LIGHT = [uniform(F), tex2d(F), sampNearest(F), tex2d(F), sampNearest(F), texGDepth(F), sampNearest(F)]
 const BLOOM_STEP = [uniform(F), samp(F), tex2d(F)]
 const UNIFORM_ONLY = [uniform(VF)]
 
 const PASS_ENTRIES = {
-  grass: WIND_READER,
-  flower: WIND_READER,
+  grass: PLANT_PASS,
+  flower: PLANT_PASS, // also the dandelion meshes, with their own texture
   shadow: WIND_READER,
   ground: [tex2d(V), samp(V)],
   bird: UNIFORM_ONLY,
@@ -127,6 +128,14 @@ const GRASS_GBUFFER_VB = [...GRASS_VB, perInstance([7, "float32x2"], [8, "float3
 // a position plus [rotation, scale, kind, seed].
 const FLOWER_VB = [
   perVertex([0, "float32x3"], [1, "float32x2"], [2, "float32x2"]),
+  perInstance([3, "float32x3"], [4, "float32x4"]),
+]
+
+// position, normal, uv; the instance stream is the flower cards'
+const DANDELION_VB = [
+  perVertex([0, "float32x3"]),
+  perVertex([1, "float32x3"]),
+  perVertex([2, "float32x2"]),
   perInstance([3, "float32x3"], [4, "float32x4"]),
 ]
 
@@ -230,6 +239,7 @@ export function createAllPipelines(device, presentationFormat) {
   const specs = {
     grass: { shader: "grass.wgsl", groups: ["frame", "grass"], vb: GRASS_GBUFFER_VB, targets: MRT_TARGETS, depth: DEPTH_WRITE }, // prettier-ignore
     flower: { shader: "flower.wgsl", groups: ["frame", "flower"], vb: FLOWER_VB, targets: MRT_TARGETS, depth: DEPTH_WRITE }, // prettier-ignore
+    dandelion: { shader: "dandelion.wgsl", groups: ["frame", "flower"], vb: DANDELION_VB, targets: MRT_TARGETS, depth: DEPTH_WRITE }, // prettier-ignore
     ground: { shader: "ground.wgsl", groups: ["frame", "ground"], vb: GROUND_VB, targets: MRT_TARGETS, depth: DEPTH_WRITE }, // prettier-ignore
     text: { shader: "text.wgsl", groups: OBJECT_GROUPS, vb: TEXT_VB, targets: MRT_TARGETS, depth: DEPTH_WRITE },
     bike: { shader: "bike.wgsl", groups: OBJECT_GROUPS, vb: BIKE_VB, targets: MRT_TARGETS, depth: DEPTH_WRITE },

@@ -44,6 +44,9 @@ import {
   initWindNoiseTexture,
   initGrassBuffers,
   initFlowerBuffers,
+  initDandelionBuffers,
+  createPlaceholderPhoto,
+  loadPhotoTexture,
   initGroundBuffers,
   initBirdBuffers,
   initTextBuffers,
@@ -65,7 +68,7 @@ import { GPUHeightmap, GrassTileWorker, writeFrameUniforms, updateBirdInstances 
 import { UNIFORM_BYTES, BLOOM_MIP_UNIFORM_BYTES } from "./uniform-catalog.js"
 import { GpuProfiler } from "./gpu-profiler.js"
 import { GrassCuller } from "./grass-culler.js"
-import { FlowerField } from "../shared/flower-field.js"
+import { FLOWER_STRIDE, FlowerField } from "../shared/flower-field.js"
 import { seasonState } from "../shared/season.js"
 import { createAllPipelines, createBindGroup } from "./gpu-pipelines.js"
 import { loadActiveModules } from "./events/event-manager.js"
@@ -443,6 +446,11 @@ export class Renderer {
     this.#tex.mountainHeightmap = withView(createMountainHeightmap(gpu))
     this.#tex.groundHeightmap = withView(createGroundHeightmap(gpu))
 
+    // Neutral tint for the blades; nothing at all for the cut-out plants.
+    this.#tex.blades = withView(createPlaceholderPhoto(gpu, [128, 128, 128, 255]))
+    this.#tex.plants = withView(createPlaceholderPhoto(gpu, [0, 0, 0, 0]))
+    this.#tex.dandelion = this.#tex.plants
+
     this.#geo.grass = initGrassBuffers(gpu)
     this.#grassTileWorker.dispatchBladeAttribs(this.#geo.grass)
     this.#geo.flower = initFlowerBuffers(gpu)
@@ -465,7 +473,8 @@ export class Renderer {
 
     this.#flowerField = new FlowerField((x, z) => this.#sampleGround(x, z))
     this.#flowerField.update(ctx.cameraPosition[0], ctx.cameraPosition[2])
-    gpu.queue.writeBuffer(this.#geo.flower.instances, 0, this.#flowerField.data)
+    this.#uploadFlowers()
+    this.#loadPlants()
 
     this.#textModelMatrix = this.#computeTextModelMatrix()
     textPromise
@@ -566,9 +575,8 @@ export class Renderer {
     bind("textObject", [uniform("textObject")], "object")
     bind("bikeObject", [uniform("bikeObject")], "object")
     bind("cloudShadowBake", [uniform("cloudShadow")])
-    for (const name of ["grass", "flower", "shadow"]) {
-      bind(name, [uniform(name), this.#tex.windNoise.view, gpu.linearRepeat])
-    }
+    bind("shadow", [uniform("shadow"), this.#tex.windNoise.view, gpu.linearRepeat])
+    this.#createPlantBindGroups()
     bind("ground", [this.#tex.groundHeightmap.view, gpu.linearClamp])
     // The pano samples with a repeat sampler so the azimuth seam wraps cleanly.
     this.#tex.mountainPano.forEach((pano, i) => bind(`sky${i}`, [uniform("sky"), this.#tex.mountainHeightmap.view, gpu.linearClamp, this.#tex.noise.view, gpu.linearRepeat, pano.view, gpu.linearRepeat], "sky")) // prettier-ignore
@@ -576,6 +584,44 @@ export class Renderer {
     for (const name of ["bird", "rain", "particle", "dust", "fireflySprite"]) bind(name, [uniform(name)])
     bind("fly", [uniform("fly")], "insect")
     bind("bee", [uniform("bee")], "insect")
+  }
+
+  // Rebuilt once, when the plant photos replace their placeholders.
+  #createPlantBindGroups() {
+    const gpu = this.#gpu
+    const bind = this.#binder()
+    const wind = [this.#tex.windNoise.view, gpu.linearRepeat]
+    const { blades, plants, dandelion } = this.#tex
+    bind("grass", [this.#uniform("grass"), ...wind, blades.view, gpu.trilinearClamp])
+    bind("flower", [this.#uniform("flower"), ...wind, plants.view, gpu.trilinearClamp])
+    bind("dandelion", [this.#uniform("flower"), ...wind, dandelion.view, gpu.trilinearClamp], "flower")
+  }
+
+  // Streams the scanned plants in behind the first frames.
+  async #loadPlants() {
+    try {
+      const [blades, plants, dandelion, meshes] = await Promise.all([
+        loadPhotoTexture(this.#gpu, "/assets/plants/blades.webp"),
+        loadPhotoTexture(this.#gpu, "/assets/plants/plants.webp"),
+        loadPhotoTexture(this.#gpu, "/assets/plants/dandelion.webp"),
+        initDandelionBuffers(this.#gpu),
+      ])
+      Object.assign(this.#tex, { blades: withView(blades), plants: withView(plants), dandelion: withView(dandelion) })
+      this.#createPlantBindGroups()
+      this.#geo.dandelions = meshes
+      this.#uploadFlowers()
+    } catch (error) {
+      reportError("plant-load", error)
+    }
+  }
+
+  #uploadFlowers() {
+    const upload = (mesh, { data, count }) => {
+      mesh.instanceCount = count
+      this.#gpu.queue.writeBuffer(mesh.instances, 0, data, 0, count * FLOWER_STRIDE)
+    }
+    upload(this.#geo.flower, this.#flowerField.cards)
+    this.#geo.dandelions?.forEach((mesh, variant) => upload(mesh, this.#flowerField.dandelions[variant]))
   }
 
   // Bind groups that reference screen-size render targets — rebuilt on resize.
@@ -1034,7 +1080,11 @@ export class Renderer {
     f[1] = timeInfo.grassWidthFactor ?? 1.0
     f[3] = timeInfo.dewAmount ?? 0.0
     f[4] = this.#ctx.season.dormancy
+    f[5] = timeInfo.grassDroop
+    f[6] = timeInfo.grassPhotoDetail
     this.#uniforms.grass.write()
+    this.#uniforms.shadow.f[1] = timeInfo.grassDroop
+    this.#uniforms.shadow.write()
   }
 
   #writeFlowerUniforms(timeInfo) {
@@ -1043,6 +1093,8 @@ export class Renderer {
     f[1] = timeInfo.flowerAlpha ?? 0.5
     f[2] = timeInfo.grassHeightFactor ?? 1.0
     f[3] = this.#ctx.season.bloom
+    f[4] = timeInfo.seedHeads
+    f[5] = this.#ctx.season.dormancy
     this.#uniforms.flower.write()
   }
 
@@ -1078,6 +1130,7 @@ export class Renderer {
     f[16] = ctx.wetness
     // Under a full overcast the skylight is grey, so snow shadows stay neutral.
     f[17] = (timeInfo.snowShadowTint / 0.55) * (1 - 0.75 * Math.min(1, timeInfo.overcast))
+    f[18] = timeInfo.grassBladeShading
     this.#uniforms.deferredLighting.write()
   }
 
@@ -1578,6 +1631,12 @@ export class Renderer {
       pass.setPipeline(this.#pipelines.flower)
       pass.setBindGroup(1, this.#bg.flower)
       this.#drawIndexed(pass, flowers, flowers.instanceCount)
+    }
+
+    if (this.#geo.dandelions) {
+      pass.setPipeline(this.#pipelines.dandelion)
+      pass.setBindGroup(1, this.#bg.dandelion)
+      for (const mesh of this.#geo.dandelions) this.#drawIndexed(pass, mesh, mesh.instanceCount)
     }
 
     const ground = this.#geo.ground
@@ -2082,7 +2141,7 @@ export class Renderer {
     this.#updateSnowDrift(ctx, timeInfo)
     this.#updateGrassTileAnchors(ctx)
     if (this.#flowerField?.update(ctx.cameraPosition[0], ctx.cameraPosition[2])) {
-      ctx.queue.writeBuffer(this.#geo.flower.instances, 0, this.#flowerField.data)
+      this.#uploadFlowers()
     }
 
     // Per-tile grass frustum culling → merged instance ranges for the draws.

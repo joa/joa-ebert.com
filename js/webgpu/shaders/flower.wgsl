@@ -1,55 +1,27 @@
 // Flowers
 // #######
 //
-// Instanced meadow flowers rendered as crossed-billboard impostors: clover leaf
-// clumps, yellow dandelion blooms, and white dandelion seed puffs. Silhouette
-// and colour are painted procedurally in the fragment shader and resolved with
-// an alpha-tested dither, matching the grass pipeline. Outputs to the G-buffer
-// as foliage (matID 0) so it shares the grass lighting/translucency path.
+// Instanced meadow plants drawn as cards. Clover and dandelion seed puffs are
+// crossed billboards painted procedurally; dandelion blooms and grass seed heads
+// are camera-facing cards cut from the scanned atlas (plants.webp). Near the
+// camera, blooms are meshes instead (dandelion.wgsl). Everything resolves with an
+// alpha-tested dither, matching the grass pipeline, and outputs to the G-buffer
+// as foliage so it shares the grass lighting/translucency path.
 
 #include "gbuffer.inc.wgsl"
 
-struct FrameUniforms {
-  projectionMatrix: mat4x4f,
-  viewMatrix: mat4x4f,
-  invProjectionMatrix: mat4x4f,
-  invViewMatrix: mat4x4f,
-  viewProjectionMatrix: mat4x4f,
-  invViewProjectionMatrix: mat4x4f,
-  prevViewProjectionMatrix: mat4x4f,
-  lightSpaceMatrix: mat4x4f,
-  cameraPosition: vec3f,
-  time: f32,
-  sunDirection: vec3f,
-  windTime: f32,
-  moonDirection: vec3f,
-  windStrength: f32,
-  windDirection: vec2f,
-  resolution: vec2f,
-  sunAboveHorizon: f32,
-  near: f32,
-  far: f32,
-  deltaTime: f32,
-  cursorWorldPos: vec3f,
-  cursorRadius: f32,
-  snowCover: f32,
-}
-
-struct FlowerUniforms {
-  sway: f32,
-  alphaThreshold: f32,
-  heightFactor: f32,
-  bloom: f32,
-}
-
-@group(0) @binding(0) var<uniform> frame: FrameUniforms;
-@group(1) @binding(0) var<uniform> flower: FlowerUniforms;
-@group(1) @binding(1) var windNoiseTex: texture_2d<f32>;
-@group(1) @binding(2) var windNoiseSampler: sampler;
+#include "flower.inc.wgsl"
 
 const CLOVER = 0.0;
 const BLOOM = 1.0;
 const PUFF = 2.0;
+const SEED_HEAD = 3.0;
+
+// Width over height of the two dandelion impostors (see build-plant-assets.mjs).
+const DANDELION_ASPECT = vec2f(1.36, 1.81);
+const SEED_HEAD_ASPECT = 0.5;
+// Keeps bilinear taps and mips inside a card's atlas cell.
+const CELL_INSET = 0.012;
 
 struct VertexInput {
   @location(0) position: vec3f,
@@ -67,54 +39,71 @@ struct VertexOutput {
   @location(2) normal: vec3f,
   @location(3) @interpolate(flat) kind: f32,
   @location(4) @interpolate(flat) seed: f32,
+  @location(5) atlasUV: vec2f,
+}
+
+// Atlas layout: four seed heads in the top half, two dandelions in the bottom half.
+fn atlasUVFor(kind: f32, seed: f32, cardUV: vec2f) -> vec2f {
+  let isSeedHead = kind == SEED_HEAD;
+  let columns = select(2.0, 4.0, isSeedHead);
+  let column = floor(seed * columns);
+  // Mirroring half of the plants doubles the apparent number of variants.
+  let mirrored = fract(seed * 41.3) > 0.5;
+  let u = clamp(select(cardUV.x, 1.0 - cardUV.x, mirrored), CELL_INSET, 1.0 - CELL_INSET);
+  let v = clamp(1.0 - cardUV.y, CELL_INSET, 1.0 - CELL_INSET);
+  return vec2f((column + u) / columns, (v + select(1.0, 0.0, isSeedHead)) * 0.5);
 }
 
 @vertex
 fn vertexMain(input: VertexInput) -> VertexOutput {
-  let kind = input.iData.z;
+  let rotationRad = input.iData.x;
   let scale = input.iData.y;
+  let kind = input.iData.z;
   let seed = input.iData.w;
 
   // Clover sits low and spreads wide; dandelions stand tall and narrow.
-  let isClover = kind < 0.5;
+  let isClover = kind == CLOVER;
+  let isPhoto = kind == BLOOM || kind == SEED_HEAD;
   let widthMul = select(1.0, 1.7, isClover);
   let heightMul = select(1.0, 0.6, isClover);
+
+  // Out of season, dandelion blooms and puffs are gone: collapse them to a
+  // point (degenerate triangles cost nothing to raster). Clover stays green, and
+  // seed heads stand through the winter as dry stalks that poke out of the snow.
+  var presence = unburied();
+  if (kind == SEED_HEAD) {
+    presence = select(0.0, 1.0, fract(seed * 13.7) < flower.seedHeads);
+  } else if (!isClover) {
+    presence *= inBloom(seed);
+  }
 
   // Flowers grow with the surrounding grass so they keep pace and aren't buried
   // when it's tall: height tracks grassHeightFactor linearly (like the blades),
   // footprint widens more gently so the silhouettes stay in proportion.
   let hf = flower.heightFactor;
-  // Out of season, dandelion blooms and puffs are gone: collapse them to a
-  // point (degenerate triangles cost nothing to raster). Clover stays green.
-  // Snow buries the low clover and the dandelions alike.
-  let unburied = 1.0 - smoothstep(0.1, 0.5, frame.snowCover);
-  let inSeason = select(0.0, 1.0, isClover || fract(seed * 7.31) < flower.bloom) * unburied;
-  let vScale = scale * hf * inSeason;
-  let hScale = scale * mix(1.0, hf, 0.5) * inSeason;
+  let vScale = scale * hf * presence;
+  let hScale = scale * mix(1.0, hf, 0.5) * presence;
+
+  // Photographed plants face the camera with a single card (crossing two would
+  // show the same plant twice); the painted ones are crossed at a random yaw.
+  let isSpareCard = isPhoto && input.cardNormal.x > 0.5;
+  let toCamera = normalize(frame.cameraPosition.xz - input.iPos.xz);
+  let axis = select(vec2f(cos(rotationRad), sin(rotationRad)), vec2f(toCamera.y, -toCamera.x), isPhoto);
+
   var local = vec3f(input.position.x * widthMul * hScale, input.position.y * heightMul * vScale, input.position.z * widthMul * hScale);
+  if (isPhoto) {
+    let aspect = select(select(DANDELION_ASPECT.x, DANDELION_ASPECT.y, seed >= 0.5), SEED_HEAD_ASPECT, kind == SEED_HEAD);
+    local = vec3f(input.position.x * aspect * vScale, input.position.y * vScale, 0.0) * select(1.0, 0.0, isSpareCard);
+  }
 
-  // Per-instance yaw so the crossed cards don't all align.
-  let ca = cos(input.iData.x);
-  let sa = sin(input.iData.x);
-  let rx = local.x * ca - local.z * sa;
-  let rz = local.x * sa + local.z * ca;
-
-  // Gentle wind sway of the upper part, sampled from the shared wind noise so it
-  // agrees with the grass around it. heightCurve keeps the base planted.
-  let wt = frame.windTime * 0.05;
-  let nX = textureSampleLevel(windNoiseTex, windNoiseSampler, (input.iPos.xz * 0.33 + vec2f(wt, 0.0)) * 0.03125, 0.0).r;
-  let nZ = textureSampleLevel(windNoiseTex, windNoiseSampler, (input.iPos.xz * 0.33 + vec2f(0.0, wt * 0.85)) * 0.03125, 0.0).r;
-  let windVec = (vec2f(nX, nZ) * 2.0 - 1.0 + frame.windDirection * 0.3);
-  let heightCurve = input.position.y * input.position.y;
-  let swayAmt = flower.sway * frame.windStrength * heightCurve * vScale;
-  let sway = windVec * swayAmt;
-
-  let worldPos = input.iPos + vec3f(rx + sway.x, local.y, rz + sway.y);
+  let planar = axis * local.x + vec2f(-axis.y, axis.x) * local.z;
+  let sway = windSway(input.iPos.xz, input.position.y, vScale);
+  let worldPos = input.iPos + vec3f(planar.x + sway.x, local.y, planar.y + sway.y);
 
   // Card normal rotated into world, biased toward the sky so petals catch the
   // skylight the way real flat blooms do.
-  let nWorld = normalize(vec3f(input.cardNormal.x * ca - input.cardNormal.y * sa, 0.0, input.cardNormal.x * sa + input.cardNormal.y * ca));
-  let normal = normalize(mix(nWorld, vec3f(0.0, 1.0, 0.0), 0.55));
+  let nPlanar = axis * input.cardNormal.x + vec2f(-axis.y, axis.x) * input.cardNormal.y;
+  let normal = normalize(mix(normalize(vec3f(nPlanar.x, 0.0, nPlanar.y)), vec3f(0.0, 1.0, 0.0), 0.55));
 
   return VertexOutput(
     frame.projectionMatrix * frame.viewMatrix * vec4f(worldPos, 1.0),
@@ -123,6 +112,7 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
     normal,
     kind,
     seed,
+    atlasUVFor(kind, seed, input.uv),
   );
 }
 
@@ -133,6 +123,7 @@ struct FragmentInput {
   @location(2) normal: vec3f,
   @location(3) @interpolate(flat) kind: f32,
   @location(4) @interpolate(flat) seed: f32,
+  @location(5) atlasUV: vec2f,
 }
 
 fn h11(x: f32) -> f32 {
@@ -150,8 +141,6 @@ fn vnoise1(x: f32) -> f32 {
 fn disc(uv: vec2f, c: vec2f, r: f32, soft: f32) -> f32 {
   return 1.0 - smoothstep(r - soft, r, distance(uv, c));
 }
-
-const BAYER = array<i32, 16>(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
 
 // Clover: a low clump of three rounded leaflets with the pale watermark chevron,
 // on short stalks, occasionally topped by a white pom-pom flower head.
@@ -201,35 +190,15 @@ fn clover(uv: vec2f, seed: f32, sway: f32) -> vec4f {
   return vec4f(col, cover);
 }
 
-// Dandelion bloom: a slender stem topped by a yellow flower head of radial ray
-// florets. The head closes and greens toward night (real dandelions fold shut).
-fn bloom(uv: vec2f, seed: f32, sunUp: f32) -> vec4f {
-  var cover = 0.0;
-  let stemX = 0.5 + (seed - 0.5) * 0.05;
-  let headC = vec2f(stemX, 0.8);
-  let headR = mix(0.09, 0.2, sunUp);
-
-  // Hollow stem.
-  let stem = step(abs(uv.x - stemX), 0.022) * (1.0 - smoothstep(headC.y - 0.05, headC.y, uv.y)) * step(0.02, uv.y);
-  cover = max(cover, stem);
-
-  // Ray-floret head: serrate the radius so the disc reads as many fine petals.
-  let d = uv - headC;
-  let ang = atan2(d.y, d.x);
-  let serr = 0.82 + 0.18 * abs(sin(ang * 13.0 + seed * 10.0));
-  let r = length(d);
-  let head = 1.0 - smoothstep(headR * serr - 0.015, headR * serr, r);
-  cover = max(cover, head);
-
-  // Colour: warm orange heart → bright yellow rays; folds to green when closed.
-  let rn = clamp(r / max(headR, 0.001), 0.0, 1.0);
-  var petal = mix(vec3f(0.98, 0.66, 0.06), vec3f(1.0, 0.86, 0.12), smoothstep(0.2, 0.9, rn));
-  petal += vnoise1(ang * 13.0 + seed * 5.0) * 0.06 - 0.03; // per-ray glint
-  let closed = mix(vec3f(0.42, 0.52, 0.22), petal, sunUp); // green bud at night
-  let stemCol = vec3f(0.30, 0.46, 0.20);
-  let col = select(stemCol, closed, head > stem);
-
-  return vec4f(col, cover);
+// A plant cut from the scan. Seed heads bleach from green to straw, some sooner
+// than others and all of them by winter.
+fn photographed(texel: vec4f, kind: f32, seed: f32) -> vec4f {
+  if (kind == BLOOM) {
+    return vec4f(dandelionColor(texel.rgb), texel.a);
+  }
+  let straw = vec3f(0.60, 0.52, 0.34) * (0.18 + dot(texel.rgb, vec3f(0.2126, 0.7152, 0.0722)));
+  let dryness = mix(0.35 * fract(seed * 5.3), 0.85, flower.dormancy);
+  return vec4f(mix(texel.rgb, straw, dryness), texel.a);
 }
 
 // Dandelion seed puff: a stem topped by a soft spherical "clock" of white pappi.
@@ -266,22 +235,22 @@ fn puff(uv: vec2f, seed: f32) -> vec4f {
 
 @fragment
 fn fragmentMain(input: FragmentInput) -> GBufferOutput {
-  let sunUp = smoothstep(0.0, 0.25, frame.sunAboveHorizon);
+  // Sampled before any branch: textureSample needs uniform control flow.
+  let texel = textureSample(plantTex, plantSampler, input.atlasUV);
 
   var res: vec4f;
-  if (input.kind < 0.5) {
+  var minCover = flower.alphaThreshold;
+  if (input.kind == CLOVER) {
     res = clover(input.uv, input.seed, flower.sway);
-  } else if (input.kind < 1.5) {
-    res = bloom(input.uv, input.seed, sunUp);
-  } else {
+  } else if (input.kind == PUFF) {
     res = puff(input.uv, input.seed);
+  } else {
+    res = photographed(texel, input.kind, input.seed);
+    minCover = 0.3;
   }
 
   // Alpha-tested silhouette, ordered dither like the grass pass.
-  let bx = i32(input.fragCoord.x) % 4;
-  let by = i32(input.fragCoord.y) % 4;
-  let dither = f32(BAYER[by * 4 + bx]) / 16.0;
-  if (res.a < max(flower.alphaThreshold, dither)) {
+  if (res.a < max(minCover, bayerDither(input.fragCoord))) {
     discard;
   }
 
