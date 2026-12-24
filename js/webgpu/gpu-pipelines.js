@@ -37,10 +37,11 @@ const BLOOM_STEP = [uniform(F), samp(F), tex2d(F)]
 const UNIFORM_ONLY = [uniform(VF)]
 
 const PASS_ENTRIES = {
-  grass: PLANT_PASS,
-  flower: PLANT_PASS, // also the dandelion meshes, with their own texture
-  shadow: WIND_READER,
-  ground: [tex2d(V), samp(V)],
+  grass: [...PLANT_PASS, tex2d(V), samp(V)], // + letter shade
+  flower: PLANT_PASS, // also the plant meshes, with their own textures
+  shadow: [...WIND_READER, tex2d(V), samp(V)], // + letter shade
+  // heightmap, uniform, moss, letter shade
+  ground: [tex2d(V), samp(V), uniform(F), tex2d(F), samp(F), tex2d(F), samp(F)],
   bird: UNIFORM_ONLY,
   rain: UNIFORM_ONLY,
   particle: UNIFORM_ONLY,
@@ -132,7 +133,7 @@ const FLOWER_VB = [
 ]
 
 // position, normal, uv; the instance stream is the flower cards'
-const DANDELION_VB = [
+const PLANT_MESH_VB = [
   perVertex([0, "float32x3"]),
   perVertex([1, "float32x3"]),
   perVertex([2, "float32x2"]),
@@ -239,7 +240,7 @@ export function createAllPipelines(device, presentationFormat) {
   const specs = {
     grass: { shader: "grass.wgsl", groups: ["frame", "grass"], vb: GRASS_GBUFFER_VB, targets: MRT_TARGETS, depth: DEPTH_WRITE }, // prettier-ignore
     flower: { shader: "flower.wgsl", groups: ["frame", "flower"], vb: FLOWER_VB, targets: MRT_TARGETS, depth: DEPTH_WRITE }, // prettier-ignore
-    dandelion: { shader: "dandelion.wgsl", groups: ["frame", "flower"], vb: DANDELION_VB, targets: MRT_TARGETS, depth: DEPTH_WRITE }, // prettier-ignore
+    plantMesh: { shader: "plant-mesh.wgsl", groups: ["frame", "flower"], vb: PLANT_MESH_VB, targets: MRT_TARGETS, depth: DEPTH_WRITE }, // prettier-ignore
     ground: { shader: "ground.wgsl", groups: ["frame", "ground"], vb: GROUND_VB, targets: MRT_TARGETS, depth: DEPTH_WRITE }, // prettier-ignore
     text: { shader: "text.wgsl", groups: OBJECT_GROUPS, vb: TEXT_VB, targets: MRT_TARGETS, depth: DEPTH_WRITE },
     bike: { shader: "bike.wgsl", groups: OBJECT_GROUPS, vb: BIKE_VB, targets: MRT_TARGETS, depth: DEPTH_WRITE },

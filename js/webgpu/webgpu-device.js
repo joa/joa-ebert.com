@@ -80,6 +80,14 @@ export class WebGPUDevice {
     this.linearRepeat = samp("linear", "repeat")
     this.nearestClamp = samp("nearest", "clamp-to-edge")
     this.trilinearClamp = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" })
+    this.trilinearRepeat = d.createSampler({
+      magFilter: "linear",
+      minFilter: "linear",
+      mipmapFilter: "linear",
+      addressModeU: "repeat",
+      addressModeV: "repeat",
+      maxAnisotropy: 8, // the ground is always seen at a grazing angle
+    })
     this.depthSampler = d.createSampler({ magFilter: "linear", minFilter: "linear", compare: "less" })
   }
 

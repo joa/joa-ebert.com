@@ -44,7 +44,7 @@ import {
   initWindNoiseTexture,
   initGrassBuffers,
   initFlowerBuffers,
-  initDandelionBuffers,
+  loadPlantMeshes,
   createPlaceholderPhoto,
   loadPhotoTexture,
   initGroundBuffers,
@@ -68,7 +68,9 @@ import { GPUHeightmap, GrassTileWorker, writeFrameUniforms, updateBirdInstances 
 import { UNIFORM_BYTES, BLOOM_MIP_UNIFORM_BYTES } from "./uniform-catalog.js"
 import { GpuProfiler } from "./gpu-profiler.js"
 import { GrassCuller } from "./grass-culler.js"
-import { FLOWER_STRIDE, FlowerField } from "../shared/flower-field.js"
+import { DANDELION_CAPACITY, FLOWER_STRIDE, FlowerField } from "../shared/flower-field.js"
+import { LetterShade, SHADE_CELLS } from "../shared/letter-shade.js"
+import { NETTLE_CAPACITY, scatterNettles } from "../shared/nettle-patch.js"
 import { seasonState } from "../shared/season.js"
 import { createAllPipelines, createBindGroup } from "./gpu-pipelines.js"
 import { loadActiveModules } from "./events/event-manager.js"
@@ -129,6 +131,11 @@ const FIREFLY_SLOTS = 32
 const MAX_FRAMES_IN_FLIGHT = S.isMobile ? 1 : 2
 // 60 fps, less a margin for vsync timestamp jitter.
 const INTRO_MIN_FRAME_MS = 1000 / 60 - 2
+
+// Positions along the lettering, in the text mesh's local units.
+const TEXT_CENTRE_X = 2.9
+const BIKE_TEXT_X = 1.5
+const BIKE_CLEARANCE_WU = 1.6
 
 // Column slices a mountain panorama re-bake is spread over, one per frame.
 const PANO_BAKE_SLICES = 32
@@ -305,6 +312,7 @@ export class Renderer {
   #tileBaseZ = Number.NaN
   #grassTileWorker = new GrassTileWorker()
   #flowerField = null
+  #letterShade = null
   #mountainHeightmap = new GPUHeightmap(S.lowSpec ? 1024 : 2048, 20000, { heightLowByte: true })
   #groundHeightmap = new GPUHeightmap(GROUND_HM_RES, GROUND_HM_SIZE_WU)
   #noiseData = null
@@ -449,7 +457,7 @@ export class Renderer {
     // Neutral tint for the blades; nothing at all for the cut-out plants.
     this.#tex.blades = withView(createPlaceholderPhoto(gpu, [128, 128, 128, 255]))
     this.#tex.plants = withView(createPlaceholderPhoto(gpu, [0, 0, 0, 0]))
-    this.#tex.dandelion = this.#tex.plants
+    this.#tex.dandelion = this.#tex.nettle = this.#tex.moss = this.#tex.letterShade = this.#tex.plants
 
     this.#geo.grass = initGrassBuffers(gpu)
     this.#grassTileWorker.dispatchBladeAttribs(this.#geo.grass)
@@ -483,6 +491,8 @@ export class Renderer {
         mesh.modelMatrix = this.#textModelMatrix
         this.#geo.text = mesh
         this.#uniforms.textObject.set(mesh.modelMatrix).write()
+        this.#castLetterShade(mesh.source)
+        mesh.source = null
       })
       .catch(error => reportError("text-load", error))
     bikePromise
@@ -575,9 +585,7 @@ export class Renderer {
     bind("textObject", [uniform("textObject")], "object")
     bind("bikeObject", [uniform("bikeObject")], "object")
     bind("cloudShadowBake", [uniform("cloudShadow")])
-    bind("shadow", [uniform("shadow"), this.#tex.windNoise.view, gpu.linearRepeat])
     this.#createPlantBindGroups()
-    bind("ground", [this.#tex.groundHeightmap.view, gpu.linearClamp])
     // The pano samples with a repeat sampler so the azimuth seam wraps cleanly.
     this.#tex.mountainPano.forEach((pano, i) => bind(`sky${i}`, [uniform("sky"), this.#tex.mountainHeightmap.view, gpu.linearClamp, this.#tex.noise.view, gpu.linearRepeat, pano.view, gpu.linearRepeat], "sky")) // prettier-ignore
     bind("mountainPano", [uniform("sky"), this.#tex.mountainHeightmap.view, gpu.linearClamp, this.#tex.noise.view, gpu.linearRepeat]) // prettier-ignore
@@ -586,42 +594,70 @@ export class Renderer {
     bind("bee", [uniform("bee")], "insect")
   }
 
-  // Rebuilt once, when the plant photos replace their placeholders.
+  // Rebuilt when the plant photos and the letter shade replace their placeholders.
   #createPlantBindGroups() {
     const gpu = this.#gpu
     const bind = this.#binder()
     const wind = [this.#tex.windNoise.view, gpu.linearRepeat]
-    const { blades, plants, dandelion } = this.#tex
-    bind("grass", [this.#uniform("grass"), ...wind, blades.view, gpu.trilinearClamp])
+    const { blades, plants, dandelion, nettle, moss } = this.#tex
+    const shade = [this.#tex.letterShade.view, gpu.linearClamp]
+    bind("grass", [this.#uniform("grass"), ...wind, blades.view, gpu.trilinearClamp, ...shade])
+    bind("shadow", [this.#uniform("shadow"), ...wind, ...shade])
+    bind("ground", [this.#tex.groundHeightmap.view, gpu.linearClamp, this.#uniform("ground"), moss.view, gpu.trilinearRepeat, ...shade]) // prettier-ignore
     bind("flower", [this.#uniform("flower"), ...wind, plants.view, gpu.trilinearClamp])
     bind("dandelion", [this.#uniform("flower"), ...wind, dandelion.view, gpu.trilinearClamp], "flower")
+    bind("nettle", [this.#uniform("flower"), ...wind, nettle.view, gpu.trilinearClamp], "flower")
   }
 
   // Streams the scanned plants in behind the first frames.
   async #loadPlants() {
     try {
-      const [blades, plants, dandelion, meshes] = await Promise.all([
-        loadPhotoTexture(this.#gpu, "/assets/plants/blades.webp"),
-        loadPhotoTexture(this.#gpu, "/assets/plants/plants.webp"),
-        loadPhotoTexture(this.#gpu, "/assets/plants/dandelion.webp"),
-        initDandelionBuffers(this.#gpu),
+      const photos = ["blades", "plants", "dandelion", "nettle", "moss"].map(async name => {
+        const texture = await loadPhotoTexture(this.#gpu, `/assets/plants/${name}.webp`)
+        return [name, withView(texture)]
+      })
+      const [dandelions, nettles] = await Promise.all([
+        loadPlantMeshes(this.#gpu, "/assets/plants/dandelion.glb", DANDELION_CAPACITY),
+        loadPlantMeshes(this.#gpu, "/assets/plants/nettle.glb", NETTLE_CAPACITY),
       ])
-      Object.assign(this.#tex, { blades: withView(blades), plants: withView(plants), dandelion: withView(dandelion) })
+      Object.assign(this.#tex, Object.fromEntries(await Promise.all(photos)))
       this.#createPlantBindGroups()
-      this.#geo.dandelions = meshes
+      Object.assign(this.#geo, { dandelions, nettles })
       this.#uploadFlowers()
+      this.#plantNettles()
     } catch (error) {
       reportError("plant-load", error)
     }
   }
 
+  #uploadInstances(mesh, { data, count }) {
+    mesh.instanceCount = count
+    this.#gpu.queue.writeBuffer(mesh.instances, 0, data, 0, count * FLOWER_STRIDE)
+  }
+
   #uploadFlowers() {
-    const upload = (mesh, { data, count }) => {
-      mesh.instanceCount = count
-      this.#gpu.queue.writeBuffer(mesh.instances, 0, data, 0, count * FLOWER_STRIDE)
-    }
-    upload(this.#geo.flower, this.#flowerField.cards)
-    this.#geo.dandelions?.forEach((mesh, variant) => upload(mesh, this.#flowerField.dandelions[variant]))
+    this.#uploadInstances(this.#geo.flower, this.#flowerField.cards)
+    this.#geo.dandelions?.forEach((mesh, i) => this.#uploadInstances(mesh, this.#flowerField.dandelions[i]))
+  }
+
+  // The letters' shade decides where moss and nettles grow.
+  #castLetterShade({ positions, indices }) {
+    const centre = this.#textLocalToWorld(TEXT_CENTRE_X, 0, 0)
+    const groundY = this.#sampleGround(centre[0], centre[2])
+    this.#letterShade = new LetterShade(positions, indices, this.#textModelMatrix, groundY)
+    const usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+    this.#tex.letterShade = withView(this.#gpu.createTexture2D(SHADE_CELLS, SHADE_CELLS, "r8unorm", usage, this.#letterShade.shade)) // prettier-ignore
+    this.#createPlantBindGroups()
+    this.#plantNettles()
+  }
+
+  // Needs both the letters and the nettle meshes, which load independently.
+  #plantNettles() {
+    if (!this.#letterShade || !this.#geo.nettles) return
+    const bike = this.#textLocalToWorld(BIKE_TEXT_X, 0, 0)
+    const isByTheBike = (x, z) => Math.hypot(x - bike[0], z - bike[2]) < BIKE_CLEARANCE_WU
+    const variants = scatterNettles(this.#letterShade, (x, z) => this.#sampleGround(x, z), isByTheBike)
+    this.#geo.nettles.forEach((mesh, i) => this.#uploadInstances(mesh, variants[i]))
   }
 
   // Bind groups that reference screen-size render targets — rebuilt on resize.
@@ -850,7 +886,6 @@ export class Renderer {
     const BIKE_HEIGHT_WU = 2.0
     const BIKE_LEAN_RAD = 0.16
     const BIKE_YAW_RAD = -0.4 * Math.PI
-    const TEXT_X = 5.0 - 3.5
     const TEXT_Z = 0
 
     const { min, max } = this.#geo.bike.bbox
@@ -858,7 +893,7 @@ export class Renderer {
     const cz = (min[2] + max[2]) * 0.5
     const s = BIKE_HEIGHT_WU / (max[1] - min[1])
 
-    const anchor = this.#textLocalToWorld(TEXT_X, 0, TEXT_Z)
+    const anchor = this.#textLocalToWorld(BIKE_TEXT_X, 0, TEXT_Z)
     const groundY = this.#sampleGround(anchor[0], anchor[2]) - 0.2
 
     const cl = Math.cos(BIKE_LEAN_RAD),
@@ -1082,9 +1117,13 @@ export class Renderer {
     f[4] = this.#ctx.season.dormancy
     f[5] = timeInfo.grassDroop
     f[6] = timeInfo.grassPhotoDetail
+    f[7] = timeInfo.moss
     this.#uniforms.grass.write()
     this.#uniforms.shadow.f[1] = timeInfo.grassDroop
+    this.#uniforms.shadow.f[2] = timeInfo.moss
     this.#uniforms.shadow.write()
+    this.#uniforms.ground.f[0] = timeInfo.moss
+    this.#uniforms.ground.write()
   }
 
   #writeFlowerUniforms(timeInfo) {
@@ -1095,6 +1134,7 @@ export class Renderer {
     f[3] = this.#ctx.season.bloom
     f[4] = timeInfo.seedHeads
     f[5] = this.#ctx.season.dormancy
+    f[6] = timeInfo.nettles
     this.#uniforms.flower.write()
   }
 
@@ -1633,10 +1673,14 @@ export class Renderer {
       this.#drawIndexed(pass, flowers, flowers.instanceCount)
     }
 
-    if (this.#geo.dandelions) {
-      pass.setPipeline(this.#pipelines.dandelion)
-      pass.setBindGroup(1, this.#bg.dandelion)
-      for (const mesh of this.#geo.dandelions) this.#drawIndexed(pass, mesh, mesh.instanceCount)
+    pass.setPipeline(this.#pipelines.plantMesh)
+    for (const [meshes, bindGroup] of [
+      [this.#geo.dandelions, this.#bg.dandelion],
+      [this.#geo.nettles, this.#bg.nettle],
+    ]) {
+      if (!meshes) continue
+      pass.setBindGroup(1, bindGroup)
+      for (const mesh of meshes) this.#drawIndexed(pass, mesh, mesh.instanceCount)
     }
 
     const ground = this.#geo.ground

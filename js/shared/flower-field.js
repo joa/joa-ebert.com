@@ -8,7 +8,7 @@
 // the tiles entering/leaving the far edge of the ring change, and those are far
 // enough away that the swap is invisible. Instances go to an interleaved card
 // buffer (flower.wgsl), except that blooms within NEAR_TILES of the camera go to
-// one buffer per dandelion mesh variant (dandelion.wgsl).
+// one buffer per dandelion mesh variant (plant-mesh.wgsl).
 
 import { smoothstep } from "./math-utils.js"
 import S from "./settings.js"
@@ -30,6 +30,7 @@ export const FLOWER_CLOVER = 0
 export const FLOWER_BLOOM = 1
 export const FLOWER_PUFF = 2
 export const FLOWER_SEED_HEAD = 3
+export const FLOWER_NETTLE = 4 // see nettle-patch.js
 
 // [smallest, range] plant height at grassHeightFactor 1. Blooms and seed heads have
 // to clear the blades (0.23–0.6, see BLADE_HEIGHT) to be seen at all.
@@ -40,7 +41,7 @@ const SCALE_BY_KIND = {
   [FLOWER_SEED_HEAD]: [0.5, 0.3],
 }
 
-function hash(x, z) {
+export function hash(x, z) {
   const n = Math.sin(x * 127.1 + z * 311.7) * 43758.5453
   return n - Math.floor(n)
 }
@@ -57,7 +58,7 @@ function patchNoise(x, z) {
 }
 
 // Growable-by-count view of a fixed instance buffer.
-class InstanceList {
+export class InstanceList {
   count = 0
 
   constructor(capacity) {

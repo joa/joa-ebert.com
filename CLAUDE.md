@@ -90,6 +90,8 @@ WGSL shaders live in `js/webgpu/shaders/` and are bundled via the `wgslShaderBun
 | `wind-system.js`      | Wind direction/strength animation, uniform data for shaders                                                   |
 | `effects.js`          | CPU-side rain, particle, and firefly simulation (`EffectsSystem`)                                             |
 | `snow-weather.js`     | Daily snow forecast (`SnowForecast`: fall + lying cover), Dec 1–Mar 31 season gate (`snowSeasonGate`)         |
+| `letter-shade.js`     | Share of a May day each spot around the letters spends in their shadow (`LetterShade`), drives moss + nettles |
+| `nettle-patch.js`     | Nettle clumps in the letters' shade (`scatterNettles`)                                                        |
 | `boids-system.js`     | CPU flocking simulation for the bird flock (separation, alignment, cohesion, orbit seek, mouse repulsion)     |
 | `atmo.js`             | CPU-side Preetham sky model (`preethamPrecompute`, `computeAtmosphereSkyColor`) — mirrors sky.frag atmosphere |
 | `moon.js`             | Real synodic moon phase calculation (returns [0,1) for current date)                                          |
@@ -116,7 +118,10 @@ Keyframe lerp in `#lerpKeyframe()`. For optional per-keyframe properties, use `k
 ## Meadow plants
 
 - **Blades** are procedural geometry with a scanned tint. `grass-blade.inc.wgsl` holds the rest-pose droop, shared by the G-buffer and shadow passes. `blades.webp` stores eight straightened photo blades as a tint around mid-grey, so the seasonal palette in `grass.wgsl` keeps control of the hue.
-- **Flowers** (`flower-field.js`): clover and seed puffs are painted crossed cards; dandelion blooms and grass seed heads are camera-facing cards from `plants.webp` (`flower.wgsl`). Blooms within `NEAR_TILES` are scanned meshes instead (`dandelion.wgsl`). Plants must be taller than the blades (`SCALE_BY_KIND`) or the sward buries them.
+- **Flowers** (`flower-field.js`): clover and seed puffs are painted crossed cards; dandelion blooms and grass seed heads are camera-facing cards from `plants.webp` (`flower.wgsl`). Blooms within `NEAR_TILES` are scanned meshes instead (`plant-mesh.wgsl`). Plants must be taller than the blades (`SCALE_BY_KIND`) or the sward buries them.
+- **Nettles** (`nettle-patch.js`, also drawn by `plant-mesh.wgsl`) are placed once, in clumps, where `letter-shade.js` finds the letters shading the ground for much of a May day. `isKeptClear` holds them off the bike.
+- **Moss** (`moss.inc.wgsl`) covers damp hollows and the letters' shade. `mossCover()` is shared by the ground, which shows it, and the grass and shadow passes, which thin the blades over it: change it there only. Its `SHADE_CENTRE` / `SHADE_SIZE_WU` mirror `letter-shade.js`.
+- The scene is set in Germany (`solar.js`): only add plants that grow wild there. Most Poly Haven flowers are South African.
 - Plant photos stream in after init (`Renderer#loadPlants`); 1×1 placeholders stand in until then.
 - **Assets are generated.** `node scripts/build-plant-assets.mjs` rebuilds `assets/plants/` from the Poly Haven scans (CC0); `node scripts/optimize-bike.mjs <export.glb>` rebuilds `assets/roadbike.glb`. Do not simplify the bike: any error bound that saves size distorts the spokes.
 

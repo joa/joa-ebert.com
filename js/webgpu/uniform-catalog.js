@@ -72,8 +72,9 @@
 // struct ShadowUniforms {
 //   alphaThreshold: f32,
 //   droop:          f32,   // same as the grass pass
+//   moss:           f32,   // same as the grass pass
 // }
-// Struct 8 bytes, buffer 32. Textures: windNoise + sampler.
+// Struct 12 bytes, buffer 32. Textures: windNoise + sampler, letter shade + sampler.
 
 // Grass pass
 // struct GrassUniforms {
@@ -84,10 +85,11 @@
 //   dormancy:          f32,  // offset 16: 0 midsummer → 1 midwinter, see season.js
 //   droop:             f32,  // rest-pose bend, 0 = straight blades
 //   photoDetail:       f32,  // strength of the photographed blade texture
-// }                          // size 28 → 32
-// Textures: windNoise + sampler, blades.webp + sampler.
+//   moss:              f32,  // moss cover; blades thin out over it
+// }                          // size 32
+// Textures: windNoise + sampler, blades.webp + sampler, letter shade + sampler.
 
-// Flower pass (cards and dandelion meshes)
+// Flower pass (cards and plant meshes)
 // struct FlowerUniforms {
 //   sway:           f32,
 //   alphaThreshold: f32,
@@ -95,10 +97,15 @@
 //   bloom:          f32,   // share of flowers in bloom, see season.js
 //   seedHeads:      f32,   // share of grass seed heads shown
 //   dormancy:       f32,   // dries the seed heads to straw
-// }                        // size 24 → 32
-// Textures: windNoise + sampler, plants.webp or dandelion.webp + sampler.
+//   nettles:        f32,   // share of nettle stems shown
+// }                        // size 28 → 32
+// Textures: windNoise + sampler, plants / dandelion / nettle.webp + sampler.
 
-// Ground pass — no uniform buffer; heightmap texture + sampler only.
+// Ground pass
+// struct GroundUniforms {
+//   moss: f32,   // same as the grass pass
+// }              // size 4 → 16
+// Textures: heightmap + sampler, moss.webp + sampler, letter shade + sampler.
 
 // Bird pass (shared by the G-buffer and shadow bird pipelines)
 // struct BirdUniforms {
@@ -394,6 +401,7 @@ export const UNIFORM_BYTES = {
   shadow: 32,
   grass: 32,
   flower: 32,
+  ground: 16,
   bird: 32,
   deferredLighting: 80,
   fireflyLights: 528,

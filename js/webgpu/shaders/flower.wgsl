@@ -4,7 +4,7 @@
 // Instanced meadow plants drawn as cards. Clover and dandelion seed puffs are
 // crossed billboards painted procedurally; dandelion blooms and grass seed heads
 // are camera-facing cards cut from the scanned atlas (plants.webp). Near the
-// camera, blooms are meshes instead (dandelion.wgsl). Everything resolves with an
+// camera, blooms are meshes instead (plant-mesh.wgsl). Everything resolves with an
 // alpha-tested dither, matching the grass pipeline, and outputs to the G-buffer
 // as foliage so it shares the grass lighting/translucency path.
 

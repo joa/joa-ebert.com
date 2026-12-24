@@ -2,7 +2,7 @@
 // #############
 //
 // Bindings and placement shared by the flower cards (flower.wgsl) and the
-// near-field dandelion mesh (dandelion.wgsl).
+// plant meshes (plant-mesh.wgsl).
 
 struct FrameUniforms {
   projectionMatrix: mat4x4f,
@@ -37,6 +37,7 @@ struct FlowerUniforms {
   bloom: f32,
   seedHeads: f32,
   dormancy: f32,
+  nettles: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;

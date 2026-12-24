@@ -10,7 +10,7 @@
 // - Render targets: G-buffer MRT, HDR scene, SSAO ping-pong, bloom mips, god ray
 
 import { BIRD_COUNT } from "../shared/boids-system.js"
-import { DANDELION_CAPACITY, FLOWER_CAPACITY, FLOWER_STRIDE } from "../shared/flower-field.js"
+import { FLOWER_CAPACITY, FLOWER_STRIDE } from "../shared/flower-field.js"
 import { smoothstep } from "../shared/math-utils.js"
 import { loadGLB, loadGLBNodes } from "../shared/glb-loader.js"
 import S from "../shared/settings.js"
@@ -175,14 +175,14 @@ export function initFlowerBuffers(gpu) {
   }
 }
 
-// One mesh per dandelion variant, scaled to unit height so the instance scale
-// means the same as it does for the cards.
-export async function initDandelionBuffers(gpu) {
+// One mesh per variant of a plant, scaled to unit height so the instance scale
+// means the same as it does for the cards. Each has room for `capacity` instances.
+export async function loadPlantMeshes(gpu, url, capacity) {
   const V = GPUBufferUsage.VERTEX
-  const variants = await loadGLBNodes("/assets/plants/dandelion.glb")
+  const variants = await loadGLBNodes(url)
   return variants.map(({ positions, normals, uvs, indices }) => {
     const heightM = positions.reduce((max, v, i) => (i % 3 === 1 ? Math.max(max, v) : max), 0)
-    const instances = gpu.createBuffer(DANDELION_CAPACITY * FLOWER_STRIDE * 4, V | GPUBufferUsage.COPY_DST)
+    const instances = gpu.createBuffer(capacity * FLOWER_STRIDE * 4, V | GPUBufferUsage.COPY_DST)
     const unitPositions = positions.map(v => v / heightM)
     return {
       instances,
@@ -402,6 +402,7 @@ export async function initTextBuffers(gpu) {
     streams: [positions, gpu.createBuffer(normals, V)],
     indices: gpu.createBuffer(mesh.indices.data, GPUBufferUsage.INDEX),
     indexCount: mesh.indices.count,
+    source: { positions: mesh.positions.data, indices: mesh.indices.data }, // for LetterShade
     indexFormat: mesh.indices.data instanceof Uint32Array ? "uint32" : "uint16",
   }
 }

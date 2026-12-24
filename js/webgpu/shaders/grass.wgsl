@@ -6,6 +6,7 @@
 #include "gbuffer.inc.wgsl"
 #include "snow.inc.wgsl"
 #include "grass-blade.inc.wgsl"
+#include "moss.inc.wgsl"
 
 struct FrameUniforms {
   projectionMatrix: mat4x4f,
@@ -41,6 +42,7 @@ struct GrassUniforms {
   dormancy: f32,
   droop: f32,
   photoDetail: f32,
+  moss: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
@@ -49,6 +51,8 @@ struct GrassUniforms {
 @group(1) @binding(2) var windNoiseSampler: sampler;
 @group(1) @binding(3) var bladePhotoTex: texture_2d<f32>;
 @group(1) @binding(4) var bladePhotoSampler: sampler;
+@group(1) @binding(5) var letterShadeTex: texture_2d<f32>;
+@group(1) @binding(6) var letterShadeSampler: sampler;
 
 struct VertexInput {
   @location(0) position: vec3f,
@@ -95,6 +99,10 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   let wSeed = fract(sin(input.grassRotation * 91.7) * 43758.5453);
   grassHeight *= snowBladeHeightScale(grassPosition.xz, fract(wSeed * 17.31), frame.snowCover);
   grassBaseWidth *= mix(1.0, 2.0, smoothstep(0.25, 5.0, xzDist));
+  let letterShade = textureSampleLevel(letterShadeTex, letterShadeSampler, letterShadeUV(input.grassPosition.xz), 0.0).r;
+  let mossScale = mossBladeScale(mossCover(input.grassPosition.xz, letterShade, grass.moss), fract(wSeed * 53.7));
+  grassHeight *= mossScale;
+  grassBaseWidth *= mossScale;
 
   let wt = frame.windTime * 0.05;
   let noiseX1 = textureSampleLevel(windNoiseTex, windNoiseSampler, (grassPosition.xz * 0.33 + vec2f(wt, 0.0)) * 0.03125, 0.0).r;

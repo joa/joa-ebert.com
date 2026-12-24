@@ -5,6 +5,7 @@
 
 #include "gbuffer.inc.wgsl"
 #include "snow.inc.wgsl"
+#include "moss.inc.wgsl"
 
 struct FrameUniforms {
   projectionMatrix: mat4x4f,
@@ -32,9 +33,22 @@ struct FrameUniforms {
   snowCover: f32,
 }
 
+struct GroundUniforms {
+  moss: f32,
+}
+
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 @group(1) @binding(0) var groundHeightmap: texture_2d<f32>;
 @group(1) @binding(1) var groundHeightmapSampler: sampler;
+@group(1) @binding(2) var<uniform> ground: GroundUniforms;
+@group(1) @binding(3) var mossTex: texture_2d<f32>; // rgb colour, a height
+@group(1) @binding(4) var mossSampler: sampler;
+@group(1) @binding(5) var letterShadeTex: texture_2d<f32>;
+@group(1) @binding(6) var letterShadeSampler: sampler;
+
+const MOSS_TILE_WU: f32 = 0.7;
+const MOSS_TEXEL: f32 = 1.0 / 512.0;
+const MOSS_RELIEF: f32 = 1.6;
 
 struct VertexInput {
   @location(0) position: vec3f,
@@ -117,6 +131,13 @@ fn bumpGrad(p: vec2f) -> vec2f {
 fn fragmentMain(input: VertexOutput) -> GBufferOutput {
   let xz = input.worldPos.xz;
 
+  // Sampled before any branch: textureSample needs uniform control flow.
+  let mossUV = xz / MOSS_TILE_WU;
+  let moss = textureSample(mossTex, mossSampler, mossUV);
+  let mossRight = textureSample(mossTex, mossSampler, mossUV + vec2f(2.0 * MOSS_TEXEL, 0.0)).a;
+  let mossDown = textureSample(mossTex, mossSampler, mossUV + vec2f(0.0, 2.0 * MOSS_TEXEL)).a;
+  let letterShade = textureSample(letterShadeTex, letterShadeSampler, letterShadeUV(xz)).r;
+
   let soil = mix(vec3f(0.11, 0.19, 0.07), vec3f(0.18, 0.13, 0.07), 0.2);
   let darkLeaf = vec3f(0.11, 0.19, 0.07);
   let midLeaf = vec3f(0.22, 0.35, 0.13);
@@ -148,15 +169,25 @@ fn fragmentMain(input: VertexOutput) -> GBufferOutput {
   let bumpN = normalize(input.normal + vec3f(-bg.x * 0.55, 0.0, -bg.y * 0.55));
   var creviceAO = mix(1.0, 0.76, soilMask);
 
+  // Moss creeps in tips first: its height decides where the cushion's edge frays.
+  let mossShare = smoothstep(0.0, 0.35, mossCover(xz, letterShade, ground.moss) * 1.35 - 1.0 + moss.a);
+  // The scan is olive; the tint pulls it to the scene's greens, and the slow
+  // drift between fresh and dull cushions hides the tiling.
+  let mossTint = vec3f(0.80, 1.05, 0.75) * mix(0.8, 1.2, valueNoise(xz * 1.3 + 9.7));
+  base = mix(base, moss.rgb * mossTint, mossShare);
+  creviceAO = mix(creviceAO, 0.6 + 0.4 * moss.a, mossShare);
+
   // Under snow the turf disappears into soft, wind-shaped undulation; the
   // crystals keep a faint grain so the field never reads as flat paint.
   var snowShare = 0.0;
-  var normal = bumpN;
+  let mossN = normalize(input.normal + vec3f(moss.a - mossRight, 0.0, moss.a - mossDown) * MOSS_RELIEF);
+  let turfN = normalize(mix(bumpN, mossN, mossShare));
+  var normal = turfN;
   if (frame.snowCover > 0.0) {
     snowShare = snowCoverage(xz, input.normal.y, frame.snowCover);
     let grain = snowNoise(xz * 40.0) * 0.5 + snowNoise(xz * 9.0) * 0.5;
     base = mix(base, SNOW_COVER_ALBEDO * (0.95 + 0.07 * grain), snowShare);
-    normal = normalize(mix(bumpN, snowSurfaceNormal(xz, input.normal, frame.snowCover), snowShare));
+    normal = normalize(mix(turfN, snowSurfaceNormal(xz, input.normal, frame.snowCover), snowShare));
     // The hollows between the mounds see a little less of the sky.
     let hollow = mix(0.9, 1.0, smoothstep(0.3, 0.6, snowTussock(xz)));
     creviceAO = mix(creviceAO, hollow, snowShare);

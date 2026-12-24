@@ -70,6 +70,8 @@ const PARAMS = [
   { key: "grassBladeShading", label: "Grass Blade Shading", min: 0, max: 1, step: 0.05 },
   { key: "grassPhotoDetail", label: "Grass Photo Detail", min: 0, max: 1, step: 0.05 },
   { key: "seedHeads", label: "Grass Seed Heads", min: 0, max: 1, step: 0.05 },
+  { key: "nettles", label: "Nettles", min: 0, max: 1, step: 0.05 },
+  { key: "moss", label: "Moss (thins grass)", min: 0, max: 1, step: 0.05 },
   { key: "flowerSway", label: "Flower Sway", min: 0, max: 3, step: 0.05 },
   { key: "flowerAlpha", label: "Flower Alpha Cutoff", min: 0, max: 1, step: 0.01 },
   { key: "grassCulling", label: "Grass Frustum Culling", type: "bool" },
