@@ -162,7 +162,7 @@ const COMPACT_OVERRIDES = Object.freeze({
   cloudCoverage: 1,
   godRaySteps: 16,
   chromaticAberration: 0.002,
-  grassWidthFactor: S.lowSpecTBDR ? 1.0 : 0.8,
+  grassWidthFactor: 0.8,
   overcast: 0,
   turbidity: 2.5 + 0.5 * (Math.random() - 0.5),
   fogSteps: 0,

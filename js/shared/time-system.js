@@ -61,10 +61,7 @@ const dofBlurNear = 0.5
 const dofBlurFar = 1055
 const rainbowIntensity = 0.43
 const grassHeightFactor = 0.6
-// Thin blades only read as a meadow at full blade count; the TBDR budget
-// (BLADES_DENSE / BLADES_SPARSE in gpu-buffers.js) draws a fraction, so its
-// blades keep their full width or the field looks bare.
-const grassWidthFactor = S.lowSpecTBDR ? 1.0 : 0.3
+const grassWidthFactor = 0.3
 const grassDroop = 0.9
 const grassBladeShading = 0.55
 const grassPhotoDetail = 0.7
