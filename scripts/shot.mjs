@@ -86,7 +86,9 @@ try {
   }
   // DBG=N forwards the renderer's ?dbg= G-buffer visualisation modes.
   const dbg = process.env.DBG ? `&dbg=${process.env.DBG}` : ""
-  await page.goto(`${harnessURL}?mode=full&capture${dbg}`, { waitUntil: "load" })
+  // LIVE=1 keeps the quality budget visitors get on this machine; ?capture lifts it.
+  const capture = process.env.LIVE ? "" : "&capture"
+  await page.goto(`${harnessURL}?mode=full${capture}${dbg}`, { waitUntil: "load" })
   await page.evaluate(() => window.placeholders.ready)
   // Optional close-up camera override: CAM='[[px,py,pz],[lx,ly,lz]]'
   if (process.env.CAM) {

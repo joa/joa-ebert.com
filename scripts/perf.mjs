@@ -59,7 +59,9 @@ try {
     }
   })
   await page.setViewport({ width, height, deviceScaleFactor: 1 })
-  await page.goto(`${harnessURL}?mode=full&capture&perf`, { waitUntil: "load" })
+  // LIVE=1 measures the quality budget visitors get on this machine, as in shot.mjs.
+  const capture = process.env.LIVE ? "" : "&capture"
+  await page.goto(`${harnessURL}?mode=full${capture}&perf`, { waitUntil: "load" })
   await page.evaluate(() => window.placeholders.ready)
   await page.evaluate(h => window.placeholders.setHour(h), hour)
   // Optional timeInfo overrides, as in shot.mjs: OVR='{"snow":1,"snowCover":1}'
