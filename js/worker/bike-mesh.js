@@ -2,22 +2,15 @@
 // ################
 //
 // Loads the road bike GLB and merges its parts into one mesh. The merge walks
-// every vertex of a 12 MiB model, which blocked the main thread for a third of
+// every vertex of the model, which blocked the main thread for a third of
 // a second during startup; here it runs beside it, and the merged typed arrays
 // are transferred back zero-copy. Posts { bike } (null when the GLB holds no
 // mesh) or { error }.
 
+import { bikeLightEmission, isSceneProp } from "../shared/bike-nodes.js"
 import { loadGLBMerged } from "../shared/glb-loader.js"
 
 const BIKE_URL = "/assets/roadbike.glb"
-
-function isSceneProp(nodeName) {
-  return nodeName.startsWith("alights") || nodeName === "Plane" || nodeName === "Circle.007"
-}
-
-function bikeLightEmission(nodeName) {
-  return nodeName === "front" || nodeName === "back" ? 1.0 : 0.0
-}
 
 async function mergeBike() {
   const bike = await loadGLBMerged(BIKE_URL, {

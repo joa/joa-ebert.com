@@ -61,6 +61,23 @@ export async function loadGLB(url) {
   )
 }
 
+// One entry per mesh node, with its translation and scale baked into the
+// positions (quantized files keep their dequantization transform there).
+export async function loadGLBNodes(url) {
+  const { json, bin } = await parseGLB(url)
+  return json.nodes
+    .filter(node => node.mesh != null)
+    .map(({ mesh, translation = [0, 0, 0], scale = [1, 1, 1] }) => {
+      const { attributes, indices } = json.meshes[mesh].primitives[0]
+      return {
+        positions: readAccessorData(json, bin, attributes.POSITION).data.map((v, i) => v * scale[i % 3] + translation[i % 3]), // prettier-ignore
+        normals: readAccessorData(json, bin, attributes.NORMAL).data,
+        uvs: readAccessorData(json, bin, attributes.TEXCOORD_0).data,
+        indices: readAccessorData(json, bin, indices).data,
+      }
+    })
+}
+
 // Rotation part of a glTF quaternion [x, y, z, w] as a row-major 3×3.
 function quatToMat3(q) {
   const [x, y, z, w] = q
@@ -215,6 +232,29 @@ export async function loadGLBMerged(url, { skipNode, mirrorHalvesAcrossX = false
   }
 }
 
+// KHR_mesh_quantization: normalized integers map to [-1, 1] or [0, 1].
+const NORMALIZED_SCALE = {
+  5120: 1 / 127,
+  5121: 1 / 255,
+  5122: 1 / 32767,
+  5123: 1 / 65535,
+}
+
+// Unpacks an accessor whose elements are interleaved, padded or normalized into
+// tightly packed values.
+function unpackAccessor(bin, accessor, offset, strideBytes) {
+  const Type = COMPONENT_TYPES[accessor.componentType]
+  const size = ELEMENT_SIZE[accessor.type]
+  const source = new Type(bin, offset, ((accessor.count - 1) * strideBytes) / Type.BYTES_PER_ELEMENT + size)
+  const stride = strideBytes / Type.BYTES_PER_ELEMENT
+  const factor = accessor.normalized ? NORMALIZED_SCALE[accessor.componentType] : 1
+  const values = new (accessor.type === "SCALAR" ? Type : Float32Array)(accessor.count * size)
+  for (let i = 0; i < accessor.count; i++) {
+    for (let k = 0; k < size; k++) values[i * size + k] = source[i * stride + k] * factor
+  }
+  return values
+}
+
 function readAccessorData(json, bin, accessorIndex) {
   if (accessorIndex == null) return null
 
@@ -225,8 +265,14 @@ function readAccessorData(json, bin, accessorIndex) {
   const offset = (accessor.byteOffset ?? 0) + (bufferView.byteOffset ?? 0)
   const Type = COMPONENT_TYPES[accessor.componentType]
 
+  const packedBytes = Type.BYTES_PER_ELEMENT * ELEMENT_SIZE[accessor.type]
+  const strideBytes = bufferView.byteStride ?? packedBytes
+  const isPacked = strideBytes === packedBytes && !accessor.normalized
+
   return {
-    data: new Type(bin, offset, accessor.count * ELEMENT_SIZE[accessor.type]),
+    data: isPacked
+      ? new Type(bin, offset, accessor.count * ELEMENT_SIZE[accessor.type])
+      : unpackAccessor(bin, accessor, offset, strideBytes),
     componentType: accessor.componentType,
     count: accessor.count,
   }
