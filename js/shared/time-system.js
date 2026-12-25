@@ -882,6 +882,13 @@ export class TimeSystem {
     p.adventBulbGlow = L(kA.adventBulbGlow, kB.adventBulbGlow, 1.0)
     p.adventFlameGlow = L(kA.adventFlameGlow, kB.adventFlameGlow, 1.0)
     p.adventHalo = L(kA.adventHalo, kB.adventHalo, 1.0)
+    p.fireworkRate = L(kA.fireworkRate, kB.fireworkRate, 1.0)
+    p.fireworkBrightness = L(kA.fireworkBrightness, kB.fireworkBrightness, 1.0)
+    p.fireworkTrails = L(kA.fireworkTrails, kB.fireworkTrails, 1.0)
+    p.fireworkFlash = L(kA.fireworkFlash, kB.fireworkFlash, 1.0)
+    p.fireworkLightCast = L(kA.fireworkLightCast, kB.fireworkLightCast, 1.0)
+    p.fireworkHaze = L(kA.fireworkHaze, kB.fireworkHaze, 1.0)
+    p.fireworkSmoke = L(kA.fireworkSmoke, kB.fireworkSmoke, 1.0)
     return p
   }
 

@@ -36,8 +36,13 @@ struct FrameUniforms {
 @group(1) @binding(1) var depthTex: texture_depth_2d;
 @group(1) @binding(2) var noiseTex: texture_3d<f32>;
 @group(1) @binding(3) var noiseSampler: sampler;
+@group(1) @binding(4) var<uniform> burst: BurstLights;
 
+#include "burst-lights.inc.wgsl"
 #include "fog.inc.wgsl"
+
+// Share of a burst's light the fog sends to the eye (multiple scattering).
+const BURST_FOG_ALBEDO: f32 = 0.14;
 
 struct FullscreenVertexOutput {
   @builtin(position) position: vec4f,
@@ -62,5 +67,14 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   let texel = fogDepthTexel(low, vec2u(fog.fogTargetSize), depthSize);
   let rawDepth = textureLoad(depthTex, texel, 0);
   let uv = (vec2f(texel) + 0.5) / vec2f(depthSize);
-  return marchFog(frame.cameraPosition, worldPosFromDepth(uv, rawDepth), rawDepth >= 0.9999, uv);
+  let fragPos = worldPosFromDepth(uv, rawDepth);
+  var result = marchFog(frame.cameraPosition, fragPos, rawDepth >= 0.9999, uv);
+  if (burst.count > 0u && result.a < 0.999) {
+    // Bursts are far larger than the slab is thick, so their light is even along
+    // the ray's stretch of it: one evaluation, scattered by the fog's opacity.
+    let toFrag = fragPos - frame.cameraPosition;
+    let fogPos = frame.cameraPosition + normalize(toFrag) * min(length(toFrag), 30.0);
+    result += vec4f(burstFluence(fogPos) * ((1.0 - result.a) * BURST_FOG_ALBEDO), 0.0);
+  }
+  return result;
 }

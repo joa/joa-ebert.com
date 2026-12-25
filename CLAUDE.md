@@ -76,6 +76,7 @@ Two non-obvious traps cost a long "why is the sky purple / sun washed out" debug
 | `gpu-buffers.js`     | Geometry buffers (grass, ground, text, birds, rain, particles, fireflies), render targets, noise textures, `UniformBuffer`           |
 | `gpu-updates.js`     | Per-frame uniform writes (`writeFrameUniforms`), grass tile updates, `GPUHeightmap` readback                                         |
 | `gpu-bake.js`        | One-time bake passes (mountain/ground heightmap), periodic bakes (cloud shadow), CPU helpers (sun visibility, cloud light occlusion) |
+| `burst-lights.js`    | `BurstLights` — firework shells as light sources, one buffer read by every pass that shades something                                |
 | `uniform-catalog.js` | WGSL struct layouts, byte offsets and allocated sizes (`UNIFORM_BYTES`) for every uniform buffer                                     |
 
 WGSL shaders live in `js/webgpu/shaders/` and are bundled via the `wgslShaderBundlePlugin` in `vite.config.js` (injected as a virtual JS module, no minification).
@@ -130,6 +131,16 @@ Keyframe lerp in `#lerpKeyframe()`. For optional per-keyframe properties, use `k
 `PARAMS` array drives the panel — add an object with `{ key, label, min, max, step }` (or `type: "color"` / `type: "select"`) and the control appears automatically. The `key` must match a property in `timeSystem.timeInfo`. Reset button calls `timeSystem.clearOverride(key)`. Values are read back from `timeInfo` every frame in `animate()`.
 
 **Every parameter added to the rendering pipeline MUST be added as a control.**
+
+## Fireworks and burst lights (`js/webgpu/events/new-year/`)
+
+Active 30 December – 1 January, after dark. `show.js` schedules (hush before midnight, barrage on the stroke), `shells.js` is the catalogue of effects, `index.js` owns the GPU side.
+
+- **Stars have no simulation state.** `firework.wgsl` evaluates gravity + wind + linear drag in closed form, so a tail is the same flight sampled earlier. A new effect is a new entry in `SHELLS`, not new code. World units are metres; keep speeds and radii real or the shells read as toys.
+- **`burst-lights.js` is how a burst lights the scene.** Modules fill `ctx.burstLights` in `update()`; the sky (clouds, mountains, air glow), fog march, smoke and `burst-lights.wgsl` (surfaces) read the one uniform buffer through `burst-lights.inc.wgsl`, while snow and analytic fog take it from the CPU (`addIrradianceAt`). It costs nothing while `count` is 0.
+- **Shadows are cached.** A burst and the letters both stand still, so each light slot's shadow map is rendered once, when its shell breaks (`renderPrepasses`).
+- `EventModule.update()` receives its delta in **milliseconds** of sim time; use `ctx.deltaTime` for anything that must not race with the intro clock.
+- To look at it: `SHOT_DATE=2027-01-01 OVR='{"fireworkRate":4}' node scripts/shot.mjs 0.2 1400 560`.
 
 ## Boids System (`js/shared/boids-system.js`)
 

@@ -54,8 +54,8 @@ const PASS_ENTRIES = {
   deferredLighting: [uniform(F), tex2d(F), tex2d(F), texGDepth(F), texDepth(F), tex2d(F), sampCompare(F)],
   fireflyLights: GBUFFER_LIGHT,
   bikeLights: GBUFFER_LIGHT,
-  // sky uniforms, mountain heightmap, noise, mountain panorama
-  sky: [uniform(VF), tex2d(F), samp(F), tex3d(F), samp(F), tex2d(F), samp(F)],
+  // sky uniforms, mountain heightmap, noise, mountain panorama, burst lights
+  sky: [uniform(VF), tex2d(F), samp(F), tex3d(F), samp(F), tex2d(F), samp(F), uniform(F)],
   // The pano bake shares the sky's resources minus the panorama itself (it is
   // the attachment there, and an attachment cannot also be bound for sampling).
   mountainPano: [uniform(VF), tex2d(F), samp(F), tex3d(F), samp(F)],
@@ -67,8 +67,8 @@ const PASS_ENTRIES = {
   bloomUp: BLOOM_STEP,
   // uniform, scene, depth, shadow map, cloud shadow
   godrays: [uniform(F), tex2d(F), texDepth(F), texDepth(F), tex2d(F), samp(F), sampCompare(F)],
-  // fog uniform, depth, noise
-  fog: [uniform(F), texDepth(F), tex3d(F), samp(F)],
+  // fog uniform, depth, noise, burst lights
+  fog: [uniform(F), texDepth(F), tex3d(F), samp(F), uniform(F)],
   dofCoc: [uniform(F), tex2d(F), texDepth(F), tex2d(F), samp(F), tex2d(F)],
   dofBlur: [uniform(F), tex2d(F), samp(F)],
   // scene, depth, bloom, god rays, ao, gAlbedo, fog uniform, noise, dof, dissolve hold frame, fog march
@@ -323,4 +323,12 @@ export function createBindGroup(device, layout, label, resources = []) {
 }
 
 // Exported pipeline building blocks for event modules
-export { MRT_TARGETS, DEPTH_WRITE, DEPTH_WRITE_SHADOW, DEPTH_TEST_ONLY, ADDITIVE_BLEND }
+export {
+  MRT_TARGETS,
+  DEPTH_WRITE,
+  DEPTH_WRITE_SHADOW,
+  DEPTH_TEST_ONLY,
+  DEPTH_IGNORE,
+  ADDITIVE_BLEND,
+  PREMULTIPLIED_BLEND,
+}

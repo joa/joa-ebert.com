@@ -68,6 +68,7 @@ import { GPUHeightmap, GrassTileWorker, writeFrameUniforms, updateBirdInstances 
 import { UNIFORM_BYTES, BLOOM_MIP_UNIFORM_BYTES } from "./uniform-catalog.js"
 import { GpuProfiler } from "./gpu-profiler.js"
 import { GrassCuller } from "./grass-culler.js"
+import { BurstLights } from "./burst-lights.js"
 import { DANDELION_CAPACITY, FLOWER_STRIDE, FlowerField } from "../shared/flower-field.js"
 import { LetterShade, SHADE_CELLS } from "../shared/letter-shade.js"
 import { NETTLE_CAPACITY, scatterNettles } from "../shared/nettle-patch.js"
@@ -127,6 +128,9 @@ const LIGHTING_INTERVAL = S.lowSpec ? 13 : 4
 // cap keeps a single step stable while still reading as a visibly racing flock.
 const MAX_SIM_TIME_SCALE = 20
 const FIREFLY_SLOTS = 32
+// Share of a firework burst's light that analytic fog and snowflakes pass on.
+const BURST_FOG_ALBEDO = 0.14
+const BURST_SNOW_SHARE = 0.4
 
 const MAX_FRAMES_IN_FLIGHT = S.isMobile ? 1 : 2
 // 60 fps, less a margin for vsync timestamp jitter.
@@ -529,6 +533,10 @@ export class Renderer {
       shadowDepthFormat: "depth32float",
       textModelMatrix: this.#textModelMatrix,
       viewerPos: S.initPos,
+      burstLightsBuffer: this.#uniforms.burstLights.buffer,
+      noiseView: this.#tex.noise.view,
+      noiseSampler: gpu.linearRepeat,
+      drawStaticCasters: pass => this.#drawStaticCasters(pass),
     })
 
     this.cameraAnimator = new CameraAnimator(
@@ -560,6 +568,7 @@ export class Renderer {
     }
     // Bloom mips each need their own half-texel size, so they get one buffer per level.
     const mipUniforms = () => Array.from({ length: BLOOM_LEVELS }, (unused, i) => new UniformBuffer(gpu, `bloom${i}`, BLOOM_MIP_UNIFORM_BYTES)) // prettier-ignore
+    this.#ctx.burstLights = new BurstLights(this.#uniforms.burstLights)
     this.#uniforms.bloomDown = mipUniforms()
     this.#uniforms.bloomUp = mipUniforms()
   }
@@ -588,7 +597,7 @@ export class Renderer {
     bind("cloudShadowBake", [uniform("cloudShadow")])
     this.#createPlantBindGroups()
     // The pano samples with a repeat sampler so the azimuth seam wraps cleanly.
-    this.#tex.mountainPano.forEach((pano, i) => bind(`sky${i}`, [uniform("sky"), this.#tex.mountainHeightmap.view, gpu.linearClamp, this.#tex.noise.view, gpu.linearRepeat, pano.view, gpu.linearRepeat], "sky")) // prettier-ignore
+    this.#tex.mountainPano.forEach((pano, i) => bind(`sky${i}`, [uniform("sky"), this.#tex.mountainHeightmap.view, gpu.linearClamp, this.#tex.noise.view, gpu.linearRepeat, pano.view, gpu.linearRepeat, uniform("burstLights")], "sky")) // prettier-ignore
     bind("mountainPano", [uniform("sky"), this.#tex.mountainHeightmap.view, gpu.linearClamp, this.#tex.noise.view, gpu.linearRepeat]) // prettier-ignore
     for (const name of ["bird", "rain", "particle", "dust", "fireflySprite"]) bind(name, [uniform(name)])
     bind("fly", [uniform("fly")], "insect")
@@ -730,7 +739,7 @@ export class Renderer {
       gpu.depthSampler,
     ])
 
-    bind("fog", [uniform("fog"), ctx.depthView, this.#tex.noise.view, gpu.linearRepeat])
+    bind("fog", [uniform("fog"), ctx.depthView, this.#tex.noise.view, gpu.linearRepeat, uniform("burstLights")])
 
     // DoF: the CoC pass reads the full-res scene + depth into dofDown, the blur
     // pass gathers dofDown into dofBlur. Both bind the shared dof uniform.
@@ -1319,6 +1328,8 @@ export class Renderer {
     f[0] = fr
     f[1] = fg
     f[2] = fb
+    // The march scatters burst light itself; the analytic fog only has its colour.
+    if (!this.#fogMarched(timeInfo)) ctx.burstLights.addIrradianceAt(ctx.cameraPosition, BURST_FOG_ALBEDO, f)
     f[3] = timeInfo.fogDensity + rain * 0.1
     f[4] = timeInfo.fogHeightFalloff + rain * 0.1
     f[5] = timeInfo.fogIntensity + rain * 0.5
@@ -1439,6 +1450,7 @@ export class Renderer {
 
   #writeFrameUniforms(ctx, timeInfo) {
     this.#profiler?.cpuBegin("uniforms")
+    ctx.burstLights.write()
     this.#writeGrassUniforms(timeInfo)
     this.#writeFlowerUniforms(timeInfo)
     if (this.boidsSystem && this.#geo.bird) this.#writeBirdUniforms(timeInfo)
@@ -1620,6 +1632,12 @@ export class Renderer {
     pass.end()
   }
 
+  #drawStaticCasters(pass) {
+    const { text, bike } = this.#geo
+    this.#drawObject(pass, this.#pipelines.shadowText, this.#bg.textObject, text, text?.shadowStreams)
+    this.#drawObject(pass, this.#pipelines.shadowText, this.#bg.bikeObject, bike, bike?.shadowStreams)
+  }
+
   #renderShadowPass(encoder, ctx) {
     if (!ctx.lightSpaceMatrix || !this.#geo.grass) return
     const pass = encoder.beginRenderPass({
@@ -1633,9 +1651,7 @@ export class Renderer {
     pass.setBindGroup(1, this.#bg.shadow)
     this.#drawGrass(pass, this.#activeCuller(this.#shadowCuller), false, ctx.timeInfo?.shadowGrassDensity ?? 1, 1, ctx.timeInfo?.grassDenseDensity ?? 1) // prettier-ignore
 
-    const shadowText = this.#pipelines.shadowText
-    this.#drawObject(pass, shadowText, this.#bg.textObject, this.#geo.text, this.#geo.text?.shadowStreams)
-    this.#drawObject(pass, shadowText, this.#bg.bikeObject, this.#geo.bike, this.#geo.bike?.shadowStreams)
+    this.#drawStaticCasters(pass)
 
     const birds = this.#geo.bird
     if (birds) this.#drawInstanced(pass, this.#pipelines.birdShadow, this.#bg.bird, birds, birds.vertexCount, birds.instanceCount) // prettier-ignore
@@ -1859,6 +1875,8 @@ export class Renderer {
     skyLight[0] = lerp(1, sky.r / skyLuma, 0.25) * ambient
     skyLight[1] = lerp(1, sky.g / skyLuma, 0.25) * ambient
     skyLight[2] = lerp(1, sky.b / skyLuma, 0.25) * ambient
+    // Last frame's bursts: the modules update after the weather.
+    ctx.burstLights.addIrradianceAt(ctx.cameraPosition, BURST_SNOW_SHARE, skyLight)
     // Key light: the sun, warming as it sinks, or the moon; dimmed by the deck.
     const sunLow = 1 - smoothstep(Math.max(0, ctx.sunDirection[1]) / 0.35)
     const reach = (ctx.cloudLightOcclusion ?? 1) * (ctx.mountainVisibility ?? 1)
@@ -2286,6 +2304,7 @@ export class Renderer {
     }
     scoped("mountainPano", () => this.#recordMountainPanoBake(encoder, ctx, timeInfo))
 
+    for (const mod of this.#eventModules) scoped(mod.id, () => mod.renderPrepasses(encoder, ctx))
     scoped("shadow", () => this.#renderShadowPass(encoder, ctx))
     scoped("gbuffer", () => this.#renderGBufferPass(encoder, ctx))
     scoped("scene", () => this.#renderScenePass(encoder, ctx, timeInfo))

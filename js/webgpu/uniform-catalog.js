@@ -329,6 +329,22 @@
 // When no fireflies are lit the renderer writes only bytes 0–64 and 576–624,
 // skipping the 512-byte firefly array.
 
+// Burst lights (fireworks) — bound by the sky, the fog march and the event's own
+// passes. Filled by event modules through burst-lights.js.
+// struct BurstLight {
+//   pos:    vec3f,
+//   radius: f32,
+//   color:  vec3f,   // irradiance at 100 wu
+//   pad:    f32,
+// }                  // 32 bytes
+// struct BurstLights {
+//   count:  u32,                   // offset  0
+//   haze:   f32,                   // offset  4
+//   pad:    vec2f,                 // offset  8
+//   lights: array<BurstLight, 8>,  // offset 16
+// }
+// Struct and buffer 272 bytes, written only while something burns.
+
 // Post-process pass
 // struct PostProcessUniforms {
 //   fogColor:            vec3f,             // offset   0
@@ -419,6 +435,7 @@ export const UNIFORM_BYTES = {
   godRay: 48,
   dof: 32,
   fog: 624,
+  burstLights: 272,
   postprocess: 256,
 }
 

@@ -54,6 +54,7 @@ export class GPUContext {
   mountainVisibility = 1.0
   cloudLightOcclusion = 1.0
   skyColor = { r: 0.4, g: 0.6, b: 0.9 }
+  /** @type {import("./burst-lights.js").BurstLights} */ burstLights = null
 
   // Timing
   // ######

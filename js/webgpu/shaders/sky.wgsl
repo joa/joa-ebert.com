@@ -37,6 +37,25 @@ fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> SkyVertexOutput {
   );
 }
 
+// Fireworks
+@group(1) @binding(7) var<uniform> burst: BurstLights;
+#include "burst-lights.inc.wgsl"
+
+// The panorama holds the mountains' moonlit colour, not their albedo or depth,
+// so a burst lights them as one distant slope of a typical reflectance.
+const MOUNTAIN_DISTANCE_WU: f32 = 320.0;
+const MOUNTAIN_ALBEDO: f32 = 0.14;
+
+fn burstLitMountains(dir: vec3f, mountainColor: vec3f) -> vec3f {
+  if (burst.count == 0u) {
+    return mountainColor;
+  }
+  let slope = frame.cameraPosition + dir * MOUNTAIN_DISTANCE_WU;
+  let relief = clamp(dot(mountainColor, vec3f(0.33)) * 12.0, 0.4, 1.6);
+  return mountainColor + burstFluence(slope) * (MOUNTAIN_ALBEDO * relief)
+                       + burstHaze(frame.cameraPosition, dir, MOUNTAIN_DISTANCE_WU);
+}
+
 // Cloud volume
 
 // Mesoscale weather field, returned in [0, 1] with mean 0.5.
@@ -286,7 +305,10 @@ fn renderClouds(rayOrigin: vec3f, rayDir: vec3f, sunDir: vec3f, sunY: f32, noise
                 + sky.horizonColor * (0.15 + 0.18 * (1.0 - relH));
     let Lambient = mix(vec3f(dot(skyFill, vec3f(0.2126, 0.7152, 0.0722))), skyFill, 0.5);
 
-    let Lsample = Ldirect + Lambient;
+    // Bursts light the deck from below, so its undersides catch most of it.
+    let Lburst = burstFluence(pos) * (BURST_ISOTROPIC_PHASE * (1.0 - 0.6 * relH));
+
+    let Lsample = Ldirect + Lambient + Lburst;
     let extinction = rho * sky.cloudSigmaE * stepSize;
     let stepTrans = exp(-extinction);
     let contrib = transmittance * (1.0 - stepTrans);
@@ -643,7 +665,10 @@ fn fragmentMain(input: SkyVertexOutput) -> @location(0) vec4f {
   // march. Interior pixels (a ≈ 1) still return early so they skip the stars,
   // chemtrails, and the far more expensive cloud march; only the thin
   // antialiased silhouette band pays for the full sky and blends at the end.
-  let mountains = sampleMountainPano(dir);
+  var mountains = sampleMountainPano(dir);
+  if (mountains.a > 0.0) {
+    mountains = vec4f(burstLitMountains(dir, mountains.rgb), mountains.a);
+  }
   if (mountains.a >= 0.999) {
     return vec4f(clamp(mountains.rgb, vec3f(0.0), vec3f(HDR_CEIL)), 1.0);
   }
@@ -704,6 +729,10 @@ fn fragmentMain(input: SkyVertexOutput) -> @location(0) vec4f {
   // Volumetric clouds
   let clouds = renderClouds(frame.cameraPosition, dir, frame.sunDirection, frame.sunDirection.y, input.texCoord);
   color = color * (1.0 - clouds.a) + clouds.rgb;
+
+  if (burst.count > 0u) {
+    color += burstHaze(frame.cameraPosition, dir, frame.far);
+  }
 
   // Mountain silhouette band (0 < a < 1): mountains occlude sky and clouds,
   // matching the interior pixels' early return.

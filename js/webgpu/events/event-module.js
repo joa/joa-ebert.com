@@ -14,6 +14,11 @@
 //   shadowDepthFormat       "depth32float"
 //   textModelMatrix         text mesh → world (column-major Float32Array)
 //   viewerPos               default camera position
+//   burstLightsBuffer       scene-wide burst lights (see burst-lights.js); fill
+//                           them through ctx.burstLights in update()
+//   noiseView / noiseSampler  tiling 3D noise
+//   drawStaticCasters(pass) draws the lettering and the bike depth-only through
+//                           the lightSpaceMatrix of the bound group 0
 //
 // The renderer pre-binds group 0 (frame uniforms) before invoking any hook,
 // so modules only need to set group 1 and group 3.
@@ -24,6 +29,10 @@ export class EventModule {
 
   // eslint-disable-next-line no-unused-vars
   update(deltaTimeS, ctx, timeInfo, windUniforms) {}
+
+  // Passes of the module's own, recorded ahead of the frame's.
+  // eslint-disable-next-line no-unused-vars
+  renderPrepasses(encoder, ctx) {}
 
   // eslint-disable-next-line no-unused-vars
   renderShadow(pass, ctx) {}

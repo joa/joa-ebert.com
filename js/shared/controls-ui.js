@@ -139,6 +139,13 @@ const PARAMS = [
   { key: "adventBulbGlow", label: "Advent Bulb Glow", min: 0, max: 4, step: 0.05 },
   { key: "adventFlameGlow", label: "Advent Flame Glow", min: 0, max: 4, step: 0.05 },
   { key: "adventHalo", label: "Advent Halo", min: 0, max: 4, step: 0.05 },
+  { key: "fireworkRate", label: "Firework Rate", min: 0, max: 4, step: 0.05 },
+  { key: "fireworkBrightness", label: "Firework Star Brightness", min: 0, max: 4, step: 0.05 },
+  { key: "fireworkTrails", label: "Firework Trails", min: 0, max: 4, step: 0.05 },
+  { key: "fireworkFlash", label: "Firework Flash", min: 0, max: 4, step: 0.05 },
+  { key: "fireworkLightCast", label: "Firework Light Cast", min: 0, max: 4, step: 0.05 },
+  { key: "fireworkHaze", label: "Firework Haze", min: 0, max: 4, step: 0.05 },
+  { key: "fireworkSmoke", label: "Firework Smoke", min: 0, max: 4, step: 0.05 },
 ]
 
 const DEBUG_MODES = [
