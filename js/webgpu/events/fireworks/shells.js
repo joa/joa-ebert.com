@@ -32,7 +32,7 @@ export const BROCADE_GOLD = [1, 0.62, 0.2]
 export const TITANIUM_SILVER = [1, 0.88, 0.72]
 
 // Star colour, the colour it changes to, and the pistil at its heart.
-const PALETTES = [
+export const FESTIVE_PALETTES = [
   [STRONTIUM_RED, MAGNESIUM_WHITE, COPPER_AQUA],
   [COPPER_BLUE, SODIUM_YELLOW, STRONTIUM_RED],
   [BARIUM_GREEN, POTASSIUM_VIOLET, SODIUM_YELLOW],
@@ -45,7 +45,6 @@ const PALETTES = [
 
 export const pick = list => list[Math.floor(Math.random() * list.length)]
 export const randomIn = (min, max) => lerp(min, max, Math.random())
-export const pickPalette = () => pick(PALETTES)
 
 function randomUnitVector() {
   const y = randomIn(-1, 1)
@@ -95,7 +94,7 @@ function pistil(radiusWu, color) {
 
 export const SHELLS = {
   // Bare stars, no tail to speak of: a clean ball that changes colour at once.
-  peony(radiusWu, [color, endColor, pistilColor] = pickPalette()) {
+  peony(radiusWu, [color, endColor, pistilColor]) {
     const dragPerSec = 2.3
     const burnSec = randomIn(2, 2.5)
     return shell(
@@ -108,7 +107,7 @@ export const SHELLS = {
   },
 
   // Every star draws a line of sparks from the centre: the classic flower.
-  chrysanthemum(radiusWu, [color, endColor] = pickPalette()) {
+  chrysanthemum(radiusWu, [color, endColor]) {
     const dragPerSec = 1.8
     const burnSec = randomIn(2.4, 3)
     return shell(
@@ -138,7 +137,7 @@ export const SHELLS = {
   },
 
   // A dozen thick comets arching over like fronds.
-  palm(radiusWu, [color] = pickPalette()) {
+  palm(radiusWu, [color]) {
     const dragPerSec = 1.3
     const burnSec = 2.8
     return shell(
@@ -151,7 +150,7 @@ export const SHELLS = {
   },
 
   // Stars that each break into a cross.
-  crossette(radiusWu, [color] = pickPalette()) {
+  crossette(radiusWu, [color]) {
     const dragPerSec = 1.7
     const burnSec = 2.3
     return shell(
@@ -161,7 +160,7 @@ export const SHELLS = {
   },
 
   // Gold crown whose stars die in a cloud of white crackle.
-  crackle(radiusWu, [color] = pickPalette()) {
+  crackle(radiusWu, [color]) {
     const dragPerSec = 1.7
     const burnSec = 2.1
     return shell(
@@ -181,7 +180,7 @@ export const SHELLS = {
   },
 
   // A tilted ring around a ball.
-  saturn(radiusWu, [color, , ringColor] = pickPalette()) {
+  saturn(radiusWu, [color, , ringColor]) {
     const dragPerSec = 2.2
     const burnSec = 2.3
     return shell(
@@ -195,7 +194,7 @@ export const SHELLS = {
 }
 
 // Fired from the ground: a spray of comets, out as fast as they came.
-export function mine(heightWu, coneRad, axis, [color] = pickPalette()) {
+export function mine(heightWu, coneRad, axis, [color]) {
   const dragPerSec = 1.3
   const burnSec = 1.9
   // Peak height under drag is close to 0.72 v / k at these speeds.

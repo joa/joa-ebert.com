@@ -1,21 +1,24 @@
 // Fireworks Show
 // ##############
 //
-// Decides what is fired, where and when. Three nights: a few early shells on the
-// 30th, more and more through New Year's Eve, a held breath just before
-// midnight, the barrage on the stroke, and a last few on the evening of the 1st.
+// Decides what is fired, where and when. The event's programme sets the mood:
+//
+//   palettes                 star colours, see shells.js
+//   intensityAt(date, hour)  how busy the sky is, 0–1
+//   finaleHour(date)         clock hour of that day's finale (24 = midnight), or
+//                            null: a held breath, then a barrage on the stroke
 //
 // Pure scheduling: the show holds the live layers, bursts and nothing of the GPU.
 
-import { lerp, smoothstep2 } from "../../../shared/math-utils.js"
-import { MAGNESIUM_WHITE, SHELLS, comet, mine, pick, pickPalette, randomIn } from "./shells.js"
+import { lerp } from "../../../shared/math-utils.js"
+import { MAGNESIUM_WHITE, SHELLS, comet, mine, pick, randomIn } from "./shells.js"
 
 export const MAX_LAYERS = 96
 
 const SLOWEST_CUE_SEC = 7
 const FASTEST_CUE_SEC = 1.1
 
-// Silence before midnight, and the lead that puts the first breaks on the stroke.
+// Silence before the finale, and the lead that puts the first breaks on the stroke.
 const HUSH_SEC = 12
 const LIFT_SEC = 2.3
 const BARRAGE_SEC = 45
@@ -32,36 +35,22 @@ const HERO_KINDS = ["kamuro", "chrysanthemum", "peony", "willow", "palm", "crack
 const VOLLEY_KINDS = ["peony", "chrysanthemum", "crossette", "crackle", "saturn"]
 const VILLAGE_KINDS = ["peony", "chrysanthemum", "crackle", "palm", "peony"]
 
-// How busy the sky is, 0–1, at a clock hour of one of the show's days.
-export function showIntensity(date, hour) {
-  const day = date.getDate()
-  const isMorning = hour < 12
-  if (date.getMonth() === 11 && day === 30) return isMorning ? 0.15 : 0.3
-  if (date.getMonth() === 11 && day === 31) return isMorning ? 0.2 : lerp(0.35, 0.85, smoothstep2(17, 23.8, hour))
-  if (date.getMonth() === 0 && day === 1) {
-    return isMorning ? lerp(1, 0.2, smoothstep2(0.4, 3, hour)) : lerp(0.35, 0.1, smoothstep2(18, 24, hour))
-  }
-  return 0
-}
-
-function secondsToMidnight(date, hour) {
-  return date.getMonth() === 11 && date.getDate() === 31 ? (24 - hour) * 3600 : Infinity
-}
-
 const settledSec = ({ burnSec, burnJitter, tailSec, crackle }) => burnSec * (1 + burnJitter) + tailSec + crackle
 
 export class FireworksShow {
   // Every layer and burst carries `ageSec`, negative while its fuse still burns.
   layers = []
   bursts = []
+  #programme
   #viewer
   #viewAzimuthRad
   #nextCueSec = 0.5
   #barrageSec = 0
-  #hasRungMidnight = false
+  #hasFiredFinale = false
 
   // The show is centred behind `focus` as seen from `viewer`.
-  constructor(viewer, focus) {
+  constructor(programme, viewer, focus) {
+    this.#programme = programme
     this.#viewer = viewer
     this.#viewAzimuthRad = Math.atan2(focus[0] - viewer[0], focus[2] - viewer[2])
   }
@@ -69,17 +58,20 @@ export class FireworksShow {
   update(dtSec, date, hour, rate) {
     this.#advance(dtSec)
 
-    const secondsLeft = secondsToMidnight(date, hour)
-    if (secondsLeft <= LIFT_SEC && !this.#hasRungMidnight && rate > 0) {
-      this.#hasRungMidnight = true
+    const finaleHour = this.#programme.finaleHour(date)
+    const secondsLeft = finaleHour === null ? Infinity : (finaleHour - hour) * 3600
+    const isHush = secondsLeft > 0 && secondsLeft <= HUSH_SEC
+    if (!isHush) this.#hasFiredFinale = false
+    else if (secondsLeft <= LIFT_SEC && !this.#hasFiredFinale && rate > 0) {
+      this.#hasFiredFinale = true
       this.#barrageSec = BARRAGE_SEC
-      this.#fireMidnight()
+      this.#fireFinale()
     }
-    if (secondsLeft <= HUSH_SEC && this.#barrageSec <= 0) return
+    if (isHush && this.#barrageSec <= 0) return
 
     this.#barrageSec = Math.max(0, this.#barrageSec - dtSec)
     const isBarrage = this.#barrageSec > 0
-    const intensity = isBarrage ? 1 : showIntensity(date, hour)
+    const intensity = isBarrage ? 1 : this.#programme.intensityAt(date, hour)
     if (intensity <= 0 || rate <= 0) return
 
     this.#nextCueSec -= dtSec * rate
@@ -118,7 +110,7 @@ export class FireworksShow {
 
   #pair() {
     const kind = pick(HERO_KINDS)
-    const palette = pickPalette()
+    const palette = this.#pickPalette()
     const azimuthRad = randomIn(0.3, SITE_AZIMUTH_RAD)
     for (const side of [-1, 1]) this.#shoot(kind, this.#site(side * azimuthRad, 108, 0.52), 38, { palette })
   }
@@ -126,7 +118,7 @@ export class FireworksShow {
   // One kind sweeping across the sky.
   #volley() {
     const kind = pick(VOLLEY_KINDS)
-    const palette = pickPalette()
+    const palette = this.#pickPalette()
     const count = 4 + Math.floor(Math.random() * 3)
     const direction = pick([-1, 1])
     for (let i = 0; i < count; i++) {
@@ -142,7 +134,7 @@ export class FireworksShow {
     if (this.layers.length + count + 1 > MAX_LAYERS) return
     const azimuthRad = randomIn(-0.5, 0.5)
     const { ground, right } = this.#site(azimuthRad, 100)
-    const palette = pickPalette()
+    const palette = this.#pickPalette()
     for (let i = 0; i < count; i++) {
       const lean = (i / (count - 1)) * 2 - 1
       const heightWu = 44 - 12 * lean * lean
@@ -165,7 +157,7 @@ export class FireworksShow {
 
   // White salutes on the stroke, the gold crowns opening through their smoke,
   // then colour from edge to edge.
-  #fireMidnight() {
+  #fireFinale() {
     for (let i = 0; i < 5; i++) {
       this.#shoot("strobe", this.#site((i / 2 - 1) * 0.62, 112, 0.42), 24, {
         delaySec: i * 0.06,
@@ -177,6 +169,10 @@ export class FireworksShow {
     }
     this.#fan(LIFT_SEC)
     this.#nextCueSec = 1.5
+  }
+
+  #pickPalette() {
+    return pick(this.#programme.palettes)
   }
 
   // Placement
@@ -192,7 +188,7 @@ export class FireworksShow {
     return { ground, apex, right: [Math.cos(azimuthRad), 0, -Math.sin(azimuthRad)] }
   }
 
-  #shoot(kind, { ground, apex }, radiusWu, { palette, delaySec = 0, starShare = 1 } = {}) {
+  #shoot(kind, { ground, apex }, radiusWu, { palette = this.#pickPalette(), delaySec = 0, starShare = 1 } = {}) {
     const drift = randomIn(-4, 4)
     const tube = [ground[0] + drift, ground[1], ground[2]]
     const effect = SHELLS[kind](radiusWu, palette)

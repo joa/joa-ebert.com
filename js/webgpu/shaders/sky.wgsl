@@ -40,6 +40,7 @@ fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> SkyVertexOutput {
 // Fireworks
 @group(1) @binding(7) var<uniform> burst: BurstLights;
 #include "burst-lights.inc.wgsl"
+const BURST_CLOUD_CEILING = 1.0; // luminance a burst-lit cloud approaches but never reaches
 
 // The panorama holds the mountains' moonlit colour, not their albedo or depth,
 // so a burst lights them as one distant slope of a typical reflectance.
@@ -306,7 +307,9 @@ fn renderClouds(rayOrigin: vec3f, rayDir: vec3f, sunDir: vec3f, sunY: f32, noise
     let Lambient = mix(vec3f(dot(skyFill, vec3f(0.2126, 0.7152, 0.0722))), skyFill, 0.5);
 
     // Bursts light the deck from below, so its undersides catch most of it.
-    let Lburst = burstFluence(pos) * (BURST_ISOTROPIC_PHASE * (1.0 - 0.6 * relH));
+    // A cloud among the shells would bleach and hide them: roll it off, hue intact.
+    let burstRaw = burstFluence(pos) * (BURST_ISOTROPIC_PHASE * (1.0 - 0.6 * relH));
+    let Lburst = burstRaw / (1.0 + dot(burstRaw, vec3f(0.2126, 0.7152, 0.0722)) / BURST_CLOUD_CEILING);
 
     let Lsample = Ldirect + Lambient + Lburst;
     let extinction = rho * sky.cloudSigmaE * stepSize;

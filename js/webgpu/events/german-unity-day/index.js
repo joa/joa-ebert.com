@@ -6,17 +6,25 @@
 // invisible against the night sky.
 
 import { FlagDayModule } from "../flag-day/flag-day-module.js"
+import { holidayProgramme } from "../flag-day/holiday-programme.js"
+import { BROCADE_GOLD, MAGNESIUM_WHITE, SODIUM_YELLOW, STRONTIUM_RED } from "../fireworks/shells.js"
 
 export default class GermanUnityDayModule extends FlagDayModule {
   constructor() {
     super({
       flagShader: "flag-de.wgsl",
       aspectRatio: 5 / 3,
-      fireworkColors: [
-        [1.0, 0.1, 0.05],
-        [1.0, 0.8, 0.1],
-        [1.0, 1.0, 1.0],
-      ],
+      programme: holidayProgramme({
+        month: 10,
+        day: 3,
+        finaleHour: 21,
+        palettes: [
+          [STRONTIUM_RED, SODIUM_YELLOW, SODIUM_YELLOW],
+          [SODIUM_YELLOW, STRONTIUM_RED, STRONTIUM_RED],
+          [BROCADE_GOLD, STRONTIUM_RED, MAGNESIUM_WHITE],
+          [STRONTIUM_RED, MAGNESIUM_WHITE, SODIUM_YELLOW],
+        ],
+      }),
     })
   }
 }

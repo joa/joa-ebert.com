@@ -31,6 +31,7 @@ const CASTER_DISTANCE_WU = 5.0;    // typical, caster to receiver
 const NEGLIGIBLE_IRRADIANCE = 0.002;
 // Light the sky, smoke and clouds bounce back from every side.
 const BOUNCE_SHARE = 0.07;
+const FLAG_TRANSMITTANCE = 0.5;  // thin cloth glows when lit from behind
 
 struct LightsVertex {
   @builtin(position) position: vec4f,
@@ -114,6 +115,8 @@ fn lightsFragment(in: LightsVertex) -> @location(0) vec4f {
     if (isGrass) {
       // Blades pass light best when it stands behind them.
       response += vec3f(0.5, 0.62, 0.16) * (0.5 * forward * material.sssStrength * bladeTip * shadow * (1.0 - snow));
+    } else if (matID == MAT_FLAG) {
+      response += albedo * (FLAG_TRANSMITTANCE * saturate(-NdotL) * shadow);
     } else if (isSolidSurface(matID)) {
       let rim = pow(1.0 - saturate(dot(N, V)), 3.0);
       response += vec3f(rim * forward * 0.8 * shadow);

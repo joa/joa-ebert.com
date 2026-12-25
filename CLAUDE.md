@@ -132,9 +132,9 @@ Keyframe lerp in `#lerpKeyframe()`. For optional per-keyframe properties, use `k
 
 **Every parameter added to the rendering pipeline MUST be added as a control.**
 
-## Fireworks and burst lights (`js/webgpu/events/new-year/`)
+## Fireworks and burst lights (`js/webgpu/events/fireworks/`)
 
-Active 30 December – 1 January, after dark. `show.js` schedules (hush before midnight, barrage on the stroke), `shells.js` is the catalogue of effects, `index.js` owns the GPU side.
+Shared by New Year (30 December – 1 January) and the flag days (1–7 July, 1–7 October), after dark. Each event hands `FireworksModule` a _programme_: palettes, intensity by hour, and the hour of its finale. `show.js` schedules it (hush before the finale, barrage on the stroke), `shells.js` is the catalogue of effects, `fireworks-module.js` owns the GPU side.
 
 - **Stars have no simulation state.** `firework.wgsl` evaluates gravity + wind + linear drag in closed form, so a tail is the same flight sampled earlier. A new effect is a new entry in `SHELLS`, not new code. World units are metres; keep speeds and radii real or the shells read as toys.
 - **`burst-lights.js` is how a burst lights the scene.** Modules fill `ctx.burstLights` in `update()`; the sky (clouds, mountains, air glow), fog march, smoke and `burst-lights.wgsl` (surfaces) read the one uniform buffer through `burst-lights.inc.wgsl`, while snow and analytic fog take it from the CPU (`addIrradianceAt`). It costs nothing while `count` is 0.

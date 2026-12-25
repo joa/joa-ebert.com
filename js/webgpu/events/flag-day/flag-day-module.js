@@ -2,21 +2,14 @@
 // ###############
 //
 // Shared base for national-holiday event modules: renders a waving flag
-// (cloth simulation) with its pole, and burst fireworks during night hours.
-// Subclasses pick the flag shader, aspect ratio and firework colors.
+// (cloth simulation) with its pole, under fireworks after dark.
+// Subclasses pick the flag shader, aspect ratio and fireworks programme.
 
 import SHADERS from "wgsl-shaders-bundle.js"
 import { EventModule } from "../event-module.js"
 import { FlagSystem, buildPoleMesh, FLAG_POS } from "./flag-system.js"
-import { FireworksSystem } from "./fireworks-system.js"
-import {
-  MRT_TARGETS,
-  SCENE_FORMAT,
-  DEPTH_WRITE,
-  DEPTH_WRITE_SHADOW,
-  ADDITIVE_BLEND,
-  DEPTH_TEST_ONLY,
-} from "../../gpu-pipelines.js"
+import { FireworksModule } from "../fireworks/fireworks-module.js"
+import { MRT_TARGETS, DEPTH_WRITE, DEPTH_WRITE_SHADOW } from "../../gpu-pipelines.js"
 
 const UNIFORM_USAGE = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
 const VERTEX_USAGE = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
@@ -25,7 +18,7 @@ const INDEX_USAGE = GPUBufferUsage.INDEX
 export class FlagDayModule extends EventModule {
   #flagShader
   #flagSystem
-  #fireworksSystem
+  #fireworks
 
   // GPU buffers — flag cloth
   #flagVertexBuffer = null
@@ -39,16 +32,11 @@ export class FlagDayModule extends EventModule {
   #poleIndexCount = 0
   #poleObjectBuffer = null // model matrix (identity)
 
-  // GPU buffers — fireworks sparkles
-  #sparklePositionBuffer = null
-  #sparkleColorBuffer = null
-
   // Pipelines
   #flagGBufferPipeline = null
   #flagShadowPipeline = null
   #poleMeshPipeline = null
   #poleShadowPipeline = null
-  #fireworksPipeline = null
 
   // Bind groups
   #polePassBindGroup = null // group 1: mesh uniforms (albedo, roughness)
@@ -57,12 +45,12 @@ export class FlagDayModule extends EventModule {
 
   // flagShader: WGSL bundle key defining flagAlbedo() (e.g. "flag-us.wgsl")
   // aspectRatio: flag width / height
-  // fireworkColors: linear RGB triples, one picked per burst
-  constructor({ flagShader, aspectRatio, fireworkColors }) {
+  // programme: what the fireworks show plays, see fireworks/show.js
+  constructor({ flagShader, aspectRatio, programme }) {
     super()
     this.#flagShader = flagShader
     this.#flagSystem = new FlagSystem(aspectRatio)
-    this.#fireworksSystem = new FireworksSystem(fireworkColors)
+    this.#fireworks = new FireworksModule(programme)
   }
 
   async init(gpu, renderAPI) {
@@ -94,11 +82,6 @@ export class FlagDayModule extends EventModule {
     this.#poleObjectBuffer = gpu.createBuffer(64, UNIFORM_USAGE)
     const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
     gpu.queue.writeBuffer(this.#poleObjectBuffer, 0, identity)
-
-    // Fireworks particle buffers
-    const fw = this.#fireworksSystem
-    this.#sparklePositionBuffer = gpu.createBuffer(fw.sparklePositions.byteLength, VERTEX_USAGE)
-    this.#sparkleColorBuffer = gpu.createBuffer(fw.sparkleColors.byteLength, VERTEX_USAGE)
 
     // Bind group layouts
     const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
@@ -153,22 +136,8 @@ export class FlagDayModule extends EventModule {
       { arrayStride: 12, attributes: [{ shaderLocation: 1, offset: 0, format: "float32x3" }] },
     ]
 
-    // Fireworks: two instance-stepped buffers
-    const FIREWORKS_VERTEX_BUFFERS = [
-      {
-        arrayStride: 12,
-        stepMode: "instance",
-        attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }], // sparklePosition
-      },
-      {
-        arrayStride: 16,
-        stepMode: "instance",
-        attributes: [{ shaderLocation: 1, offset: 0, format: "float32x4" }], // sparkleColor (RGB + life)
-      },
-    ]
-
     // Compiled in parallel off the GPU process's main thread (see createAllPipelines).
-    const [flagGBuffer, flagShadow, poleMesh, poleShadow, fireworks] = await Promise.all([
+    const [flagGBuffer, flagShadow, poleMesh, poleShadow] = await Promise.all([
       device.createRenderPipelineAsync({
         label: "flag-gbuffer",
         layout: pLayout(frameBindGroupLayout),
@@ -201,24 +170,12 @@ export class FlagDayModule extends EventModule {
         depthStencil: DEPTH_WRITE_SHADOW,
         primitive: { topology: "triangle-list", cullMode: "back" },
       }),
-      device.createRenderPipelineAsync({
-        label: "fireworks",
-        layout: pLayout(frameBindGroupLayout),
-        vertex: { module: mod("fireworks.wgsl"), entryPoint: "vertexMain", buffers: FIREWORKS_VERTEX_BUFFERS },
-        fragment: {
-          module: mod("fireworks.wgsl"),
-          entryPoint: "fragmentMain",
-          targets: [{ format: SCENE_FORMAT, blend: ADDITIVE_BLEND }],
-        },
-        depthStencil: DEPTH_TEST_ONLY,
-        primitive: { topology: "triangle-strip" },
-      }),
     ])
     this.#flagGBufferPipeline = flagGBuffer
     this.#flagShadowPipeline = flagShadow
     this.#poleMeshPipeline = poleMesh
     this.#poleShadowPipeline = poleShadow
-    this.#fireworksPipeline = fireworks
+    await this.#fireworks.init(gpu, renderAPI)
   }
 
   update(deltaTimeS, ctx, timeInfo, windUniforms) {
@@ -226,16 +183,10 @@ export class FlagDayModule extends EventModule {
     // windDirection[1] is the Z component in world space — how directly wind hits the flag face
     const windDirZ = windUniforms?.windDirection?.[1] ?? 1
     this.#flagSystem.update(deltaTimeS, windStrength, windDirZ)
-    this.#fireworksSystem.update(deltaTimeS, timeInfo)
+    this.#fireworks.update(deltaTimeS, ctx, timeInfo, windUniforms)
 
     const q = ctx.queue
     q.writeBuffer(this.#flagVertexBuffer, 0, this.#flagSystem.verts)
-
-    const fw = this.#fireworksSystem
-    if (fw.sparkleCount > 0) {
-      q.writeBuffer(this.#sparklePositionBuffer, 0, fw.sparklePositions)
-      q.writeBuffer(this.#sparkleColorBuffer, 0, fw.sparkleColors)
-    }
   }
 
   renderShadow(pass, ctx) {
@@ -278,15 +229,16 @@ export class FlagDayModule extends EventModule {
     pass.drawIndexed(this.#poleIndexCount)
   }
 
-  renderForward(pass, ctx) {
-    const fw = this.#fireworksSystem
-    if (!this.#fireworksPipeline || fw.sparkleCount === 0) return
+  renderPrepasses(encoder, ctx) {
+    this.#fireworks.renderPrepasses(encoder, ctx)
+  }
 
-    pass.setPipeline(this.#fireworksPipeline)
-    // Group 0 already bound by renderer.  No other groups needed.
-    pass.setVertexBuffer(0, this.#sparklePositionBuffer)
-    pass.setVertexBuffer(1, this.#sparkleColorBuffer)
-    pass.draw(4, fw.sparkleCount)
+  renderDeferredLights(pass, ctx, renderTargets) {
+    this.#fireworks.renderDeferredLights(pass, ctx, renderTargets)
+  }
+
+  renderForward(pass, ctx) {
+    this.#fireworks.renderForward(pass, ctx)
   }
 
   dispose() {
@@ -296,7 +248,6 @@ export class FlagDayModule extends EventModule {
     this.#poleNormalBuffer?.destroy()
     this.#poleIndexBuffer?.destroy()
     this.#poleObjectBuffer?.destroy()
-    this.#sparklePositionBuffer?.destroy()
-    this.#sparkleColorBuffer?.destroy()
+    this.#fireworks.dispose()
   }
 }
