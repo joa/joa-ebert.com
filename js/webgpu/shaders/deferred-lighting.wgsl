@@ -201,6 +201,22 @@ fn textSparkle(worldPos: vec3f, N: vec3f, H: vec3f) -> f32 {
   return spec * envelope;
 }
 
+// Birds fly above everything that could shade them, so they skip the shadow map.
+// vane = 1 on the thin flight feathers, which glow when the sun is behind them.
+fn birdLight(albedo: vec3f, vane: f32, N: vec3f, V: vec3f, L: vec3f) -> vec3f {
+  let sunLow = (1.0 - smoothstep(0.0, 0.35, L.y)) * frame.sunAboveHorizon;
+  let sunLight = mix(SUN_HIGH_COLOR, vec3f(1.0, 0.62, 0.34), sunLow)
+    * lighting.mountainVisibility * lighting.cloudLightOcclusion;
+  let NdotL = dot(N, L);
+
+  let skyLight = lighting.ambientIntensity * mix(0.45, 1.0, N.y * 0.5 + 0.5);
+  let direct = max(NdotL, 0.0) + vane * 1.5 * max(-NdotL, 0.0);
+  // Oily plumage: a broad sheen, green turning purple towards the edges.
+  let gloss = ggxSpecular(N, V, L, 0.45, 0.05) * mix(1.0, 0.4, vane);
+  let glossTint = mix(vec3f(0.75, 1.0, 0.85), vec3f(1.0, 0.75, 1.0), 1.0 - max(dot(N, V), 0.0));
+  return albedo * (skyLight + sunLight * direct) + sunLight * glossTint * gloss;
+}
+
 @fragment
 fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   let uv = input.texCoord;
@@ -263,9 +279,8 @@ fn fragmentMain(input: FullscreenVertexOutput) -> @location(0) vec4f {
   let V = normalize(frame.cameraPosition - worldPos);
   let H = normalize(L + V);
 
-  // Bird: flat ambient, no shading
   if (matID == MAT_BIRD) {
-    return vec4f(albedo_raw * lighting.ambientIntensity, 1.0);
+    return vec4f(birdLight(albedo_raw, payload.x, N, V, L), 1.0);
   }
 
   // Bike head/tail lamps: self-illuminating, emissive strength in the payload.

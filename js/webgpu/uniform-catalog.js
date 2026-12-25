@@ -111,10 +111,8 @@
 // struct BirdUniforms {
 //   birdColor:     vec3f,
 //   wingAmplitude: f32,
-//   wingBeat:      f32,
 //   birdScale:     f32,
-//   pad:           vec2f,
-// }
+// }                       // size 20 → 32
 
 // Deferred lighting pass
 // struct DeferredLightingUniforms {

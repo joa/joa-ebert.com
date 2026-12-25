@@ -41,7 +41,8 @@ const MAT_ID_MAX = 7.0;
 //   BIKE       b = shininess / 256,  a = specular scale
 //   BIKE_LAMP  b = emissive strength
 //   EVENT      b = shininess / 256 (specular derived from it)
-//   BIRD/FLAG  unused
+//   BIRD       b = 1 on the thin flight feathers, 0 on the body
+//   FLAG       unused
 const NO_PAYLOAD = vec2f(0.0);
 
 struct GBufferOutput {

@@ -153,12 +153,9 @@ const BIKE_VB = [
   perVertex([4, "float32"]),
 ]
 
-// position + wing flex, and a per-bird 3×vec4 transform
-const BIRD_VB = [
-  perVertex([0, "float32x3"]),
-  perVertex([1, "float32"]),
-  perInstance([2, "float32x4"], [3, "float32x4"], [4, "float32x4"]),
-]
+// position + body part, and per bird: position + wing phase, forward + bank
+const BIRD_SHADOW_VB = [perVertex([0, "float32x4"]), perInstance([1, "float32x4"], [2, "float32x4"])]
+const BIRD_VB = [...BIRD_SHADOW_VB, perVertex([3, "float32x3"])]
 
 const RAIN_VB = [perVertex([0, "float32"]), perInstance([1, "float32x3"])]
 
@@ -248,7 +245,7 @@ export function createAllPipelines(device, presentationFormat) {
 
     shadow: { shader: "shadow.wgsl", groups: ["frame", "shadow"], vb: GRASS_VB, depth: DEPTH_WRITE_SHADOW },
     shadowText: { shader: "shadow-text.wgsl", groups: OBJECT_GROUPS, vb: SHADOW_TEXT_VB, depth: DEPTH_WRITE_SHADOW }, // prettier-ignore
-    birdShadow: { shader: "bird-shadow.wgsl", groups: ["frame", "bird"], vb: BIRD_VB, depth: DEPTH_WRITE_SHADOW },
+    birdShadow: { shader: "bird-shadow.wgsl", groups: ["frame", "bird"], vb: BIRD_SHADOW_VB, depth: DEPTH_WRITE_SHADOW }, // prettier-ignore
 
     // Scene pass. Depth is attached but neither tested nor written by the
     // fullscreen lighting draws: they must cover every pixel, and world position

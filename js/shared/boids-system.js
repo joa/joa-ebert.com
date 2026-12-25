@@ -5,6 +5,7 @@
 // Forces: separation, alignment, cohesion, lemniscate orbit seek, mouse-ray repulsion.
 // Exported constants (BIRD_COUNT, BIRD_ORBIT_RADIUS, etc.) are used by shaders and controls.
 import S from "./settings"
+import { smoothstep } from "./math-utils.js"
 
 export const BIRD_COUNT = S.lowSpec ? 500 : 3000
 export const BIRD_ORBIT_RADIUS = 20 // lemniscate parameter `a` in world units
@@ -12,6 +13,14 @@ export const BIRD_ORBIT_DISTANCE = 60 // wu ahead of camera's look-at along forw
 export const BIRD_ORBIT_SPEED = 1.08 // radians / second
 export const BIRD_ORBIT_TILT = 1.35 * Math.PI // radians: tilts the figure-8 plane off horizontal
 export const BIRD_MIN_ALTITUDE = 20 // hard floor
+
+// Wing phase wraps after a whole flap-glide burst; mirrored in bird.inc.wgsl.
+const BEATS_PER_BURST = 16
+const BURST_RAD = BEATS_PER_BURST * 2 * Math.PI
+
+const BANK_RAD_PER_ACCEL = 0.4 // about 70° at the default maximum force
+const MAX_BANK_RAD = 1.2
+const BANK_SETTLE_SEC = 0.2
 
 // Uniform spatial hash for neighbor queries (Teschner et al. 2003, "Optimized
 // Spatial Hashing for Collision Detection of Deformable Objects"). Cell size is
@@ -27,8 +36,9 @@ const hashCell = (x, y, z) => ((x * 73856093) ^ (y * 19349663) ^ (z * 83492791))
 export class BoidsSystem {
   positions = new Float32Array(BIRD_COUNT * 3)
   velocities = new Float32Array(BIRD_COUNT * 3)
-  wingPhases = new Float32Array(BIRD_COUNT)
-  beatSpeeds = new Float32Array(BIRD_COUNT)
+  wingPhasesRad = new Float32Array(BIRD_COUNT)
+  banksRad = new Float32Array(BIRD_COUNT) // positive leans right
+  #beatRates = new Float32Array(BIRD_COUNT)
   #newVel = new Float32Array(BIRD_COUNT * 3)
   #orbitT = 0
 
@@ -52,8 +62,8 @@ export class BoidsSystem {
       this.velocities[i3] = (Math.random() - 0.5) * 6
       this.velocities[i3 + 1] = (Math.random() - 0.5) * 2
       this.velocities[i3 + 2] = (Math.random() - 0.5) * 6
-      this.wingPhases[i] = Math.random() * Math.PI * 2
-      this.beatSpeeds[i] = 0.85 + Math.random() * 0.15
+      this.wingPhasesRad[i] = Math.random() * BURST_RAD
+      this.#beatRates[i] = 0.85 + Math.random() * 0.15
     }
   }
 
@@ -82,6 +92,7 @@ export class BoidsSystem {
   }
 
   update(dt, cameraPos, lookAt, timeInfo, mouseRay = null) {
+    if (dt <= 0) return
     const dtSec = dt * 0.001
     this.#orbitT += BIRD_ORBIT_SPEED * dtSec
     const lx = lookAt[0] - cameraPos[0]
@@ -172,8 +183,8 @@ export class BoidsSystem {
                 inAli = d2 < aliR2,
                 inCoh = d2 < cohR2
               if (!inSep && !inAli && !inCoh) continue
-              const inv = 1 / Math.sqrt(d2)
               if (inSep) {
+                const inv = 1 / Math.sqrt(d2)
                 sepX += dx * inv
                 sepY += dy * inv
                 sepZ += dz * inv
@@ -295,8 +306,11 @@ export class BoidsSystem {
       newVel[i3 + 2] = nvz
     }
 
+    const wingBeatRad = (timeInfo.birdWingBeat ?? 0.09) * dt
+    const bankBlend = 1 - Math.exp(-dtSec / BANK_SETTLE_SEC)
     for (let i = 0; i < BIRD_COUNT; i++) {
       const i3 = i * 3
+      this.#animateFlight(i, dtSec, wingBeatRad, bankBlend)
 
       vel[i3] = newVel[i3]
       vel[i3 + 1] = newVel[i3 + 1]
@@ -309,5 +323,23 @@ export class BoidsSystem {
         if (vel[i3 + 1] < 0) vel[i3 + 1] = 0
       }
     }
+  }
+
+  // Birds beat faster the steeper they climb, and lean into their turns.
+  #animateFlight(i, dtSec, wingBeatRad, bankBlend) {
+    const vel = this.velocities
+    const newVel = this.#newVel
+    const x = i * 3
+    const z = x + 2
+    const vy = newVel[x + 1]
+    const horizontalSpeed = Math.sqrt(newVel[x] * newVel[x] + newVel[z] * newVel[z]) || 1
+    const climb = vy / Math.sqrt(horizontalSpeed * horizontalSpeed + vy * vy)
+    this.wingPhasesRad[i] =
+      (this.wingPhasesRad[i] + wingBeatRad * this.#beatRates[i] * smoothstep((climb + 1) / 2)) % BURST_RAD
+
+    const rightwardAccel =
+      ((newVel[z] - vel[z]) * newVel[x] - (newVel[x] - vel[x]) * newVel[z]) / (horizontalSpeed * dtSec)
+    const bankRad = Math.max(-MAX_BANK_RAD, Math.min(MAX_BANK_RAD, rightwardAccel * BANK_RAD_PER_ACCEL))
+    this.banksRad[i] += (bankRad - this.banksRad[i]) * bankBlend
   }
 }

@@ -5,9 +5,8 @@
 // GrassTileWorker (async, main thread never blocked), bird instance transforms
 // (updateBirdInstances), and the main frame uniform write (writeFrameUniforms).
 
-import { smoothstep } from "../shared/math-utils.js"
 import { BIRD_COUNT } from "../shared/boids-system.js"
-import { BLADE_HEIGHT, BLADE_WIDTH, TILE_SIZE } from "./gpu-buffers.js"
+import { BIRD_INSTANCE_FLOATS, BLADE_HEIGHT, BLADE_WIDTH, TILE_SIZE } from "./gpu-buffers.js"
 
 // Grass Tile Worker
 // #################
@@ -119,36 +118,24 @@ export class GrassTileWorker {
 // #####################
 
 export function updateBirdInstances(queue, birds, boids) {
-  const { positions, velocities, wingPhases, beatSpeeds } = boids
+  const { positions, velocities, wingPhasesRad, banksRad } = boids
   const data = birds.instanceData
   for (let i = 0; i < BIRD_COUNT; i++) {
-    const i3 = i * 3,
-      i12 = i * 12
-    data[i12] = positions[i3]
-    data[i12 + 1] = positions[i3 + 1]
-    data[i12 + 2] = positions[i3 + 2]
-    data[i12 + 3] = wingPhases[i]
-    const vx = velocities[i3],
-      vy = velocities[i3 + 1],
-      vz = velocities[i3 + 2]
-    const vlen = Math.sqrt(vx * vx + vy * vy + vz * vz)
-    const ok = vlen > 0.001,
-      inv = ok ? 1 / vlen : 0
-    const fx = vx * inv,
-      fy = vy * inv,
-      fz = ok ? vz * inv : 1
-    data[i12 + 4] = fx
-    data[i12 + 5] = fy
-    data[i12 + 6] = fz
-    data[i12 + 7] = beatSpeeds[i] * smoothstep((fy + 1) / 2)
-    // Right vector: cross(forward, up=[0,1,0]) = [-fz, 0, fx], normalized in XZ plane
-    const rlen = Math.sqrt(fz * fz + fx * fx)
-    const rx = rlen < 0.001 ? 1 : -fz / rlen
-    const rz = rlen < 0.001 ? 0 : fx / rlen
-    data[i12 + 8] = -rz * fy
-    data[i12 + 9] = rz * fx - rx * fz
-    data[i12 + 10] = rx * fy
-    data[i12 + 11] = 0
+    const i3 = i * 3
+    const o = i * BIRD_INSTANCE_FLOATS
+    data[o] = positions[i3]
+    data[o + 1] = positions[i3 + 1]
+    data[o + 2] = positions[i3 + 2]
+    data[o + 3] = wingPhasesRad[i]
+    const vx = velocities[i3]
+    const vy = velocities[i3 + 1]
+    const vz = velocities[i3 + 2]
+    const speed = Math.sqrt(vx * vx + vy * vy + vz * vz)
+    const isMoving = speed > 0.001
+    data[o + 4] = isMoving ? vx / speed : 0
+    data[o + 5] = isMoving ? vy / speed : 0
+    data[o + 6] = isMoving ? vz / speed : 1
+    data[o + 7] = banksRad[i]
   }
   queue.writeBuffer(birds.instanceBuffer, 0, data)
 }

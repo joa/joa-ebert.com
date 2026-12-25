@@ -64,6 +64,9 @@ export const NOISE_TEX_PERIOD_Z = NOISE_TEX_DEPTH * 0.25
 
 export { BIRD_COUNT }
 
+// Per bird: position, wing phase, forward direction, bank angle
+export const BIRD_INSTANCE_FLOATS = 8
+
 // Grass Buffers
 // #############
 
@@ -447,125 +450,106 @@ export async function initBikeBuffers(gpu) {
 // Bird Buffers
 // ############
 
+// Mirrored in bird.inc.wgsl
+const BIRD_PART = { body: 0, wing: 1, tail: 2 }
+const BIRD_WRIST_X = 0.36
+
+// Cross-sections of the body from throat to rump: a diamond of four vertices each
+const BIRD_BODY_RINGS = [
+  { z: 0.31, centreY: 0.015, halfWidth: 0.055, halfHeight: 0.055 },
+  { z: 0.12, centreY: 0, halfWidth: 0.1, halfHeight: 0.1 },
+  { z: -0.24, centreY: 0.01, halfWidth: 0.045, halfHeight: 0.035 },
+]
+
+// Right wing; the left one is its mirror image
+const BIRD_WING = {
+  shoulder: [0.06, 0.04, 0.18],
+  armpit: [0.05, 0.02, -0.12],
+  wrist: [BIRD_WRIST_X, 0.05, 0.25],
+  elbowTrail: [0.34, 0.02, -0.09],
+  handLead: [0.62, 0.04, 0.14],
+  handTrail: [0.58, 0.02, -0.05],
+  tip: [0.88, 0.03, -0.06],
+}
+const BIRD_WING_TRIANGLES = [
+  ["shoulder", "wrist", "armpit"],
+  ["armpit", "wrist", "elbowTrail"],
+  ["wrist", "handTrail", "elbowTrail"],
+  ["wrist", "handLead", "handTrail"],
+  ["handLead", "tip", "handTrail"],
+]
+
+// A low-poly starling, nose along +z, about 30 shared vertices. At flock distance
+// a bird is a dozen pixels wide: the outline and the normals carry it, not detail.
 function buildBirdGeometry() {
-  const nose = [0, 0, 0.18]
-  const body = [0, 0, -0.1]
-  const lRF = [-0.12, 0, 0.12]
-  const lRR = [-0.12, 0, -0.08]
-  const lMF = [-0.55, 0, 0.05]
-  const lMR = [-0.55, 0, -0.2]
-  const lTip = [-0.95, 0, -0.08]
-  const rRF = [0.12, 0, 0.12]
-  const rRR = [0.12, 0, -0.08]
-  const rMF = [0.55, 0, 0.05]
-  const rMR = [0.55, 0, -0.2]
-  const rTip = [0.95, 0, -0.08]
-  const tLC = [-0.04, 0, -0.26]
-  const tLT = [-0.1, 0, -0.42]
-  const tRC = [0.04, 0, -0.26]
-  const tRT = [0.1, 0, -0.42]
-  const F0 = 0.0,
-    F1 = 0.15,
-    F2 = 0.55,
-    F3 = 1.0,
-    FT = 0.05
-  const vf = [
-    nose,
-    F0,
-    lRF,
-    F1,
-    body,
-    F0,
-    body,
-    F0,
-    lRF,
-    F1,
-    lRR,
-    F1,
-    lRF,
-    F1,
-    lMF,
-    F2,
-    lRR,
-    F1,
-    lRR,
-    F1,
-    lMF,
-    F2,
-    lMR,
-    F2,
-    lMF,
-    F2,
-    lTip,
-    F3,
-    lMR,
-    F2,
-    nose,
-    F0,
-    body,
-    F0,
-    rRF,
-    F1,
-    body,
-    F0,
-    rRR,
-    F1,
-    rRF,
-    F1,
-    rRF,
-    F1,
-    rRR,
-    F1,
-    rMF,
-    F2,
-    rRR,
-    F1,
-    rMR,
-    F2,
-    rMF,
-    F2,
-    rMF,
-    F2,
-    rMR,
-    F2,
-    rTip,
-    F3,
-    body,
-    F0,
-    tLC,
-    FT,
-    tLT,
-    FT,
-    body,
-    F0,
-    tRT,
-    FT,
-    tRC,
-    FT,
-  ]
-  const count = 36
-  const positions = new Float32Array(count * 3)
-  const flex = new Float32Array(count)
-  for (let i = 0; i < count; i++) {
-    const vtx = vf[i * 2]
-    positions[i * 3] = vtx[0]
-    positions[i * 3 + 1] = vtx[1]
-    positions[i * 3 + 2] = vtx[2]
-    flex[i] = vf[i * 2 + 1]
+  const positions = []
+  const normals = []
+  const indices = []
+  const addVertex = ([x, y, z], part, normal) => {
+    positions.push(x, y, z, part)
+    normals.push(...normal)
+    return positions.length / 4 - 1
   }
-  return { positions, flex, count }
+
+  const beak = addVertex([0, 0, 0.46], BIRD_PART.body, [0, 0, 1])
+  const rings = BIRD_BODY_RINGS.map(({ z, centreY, halfWidth, halfHeight }) =>
+    [
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+    ].map(([x, y]) => addVertex([x * halfWidth, centreY + y * halfHeight, z], BIRD_PART.body, [x, y, 0]))
+  )
+  const [throat, , rump] = rings
+  for (let side = 0; side < 4; side++) {
+    const next = (side + 1) % 4
+    indices.push(beak, throat[side], throat[next])
+    for (let r = 0; r + 1 < rings.length; r++) {
+      const [a, b, c, d] = [rings[r][side], rings[r][next], rings[r + 1][side], rings[r + 1][next]]
+      indices.push(a, c, b, b, c, d)
+    }
+  }
+
+  const up = [0, 1, 0]
+  const [tailRight, tailNotch, tailLeft] = [
+    [0.09, 0.01, -0.48],
+    [0, 0.01, -0.45],
+    [-0.09, 0.01, -0.48],
+  ].map(position => addVertex(position, BIRD_PART.tail, up))
+  const [rumpRight, , rumpLeft] = rump
+  indices.push(rumpRight, tailNotch, tailRight, rumpRight, rumpLeft, tailNotch, rumpLeft, tailLeft, tailNotch)
+
+  for (const side of [1, -1]) {
+    const wing = {}
+    for (const [name, [x, y, z]] of Object.entries(BIRD_WING)) {
+      wing[name] = addVertex([side * x, y, z], BIRD_PART.wing, up)
+    }
+    for (const [a, b, c] of BIRD_WING_TRIANGLES) {
+      // Mirroring flips the winding, by which the shader tells top from underside
+      indices.push(wing[a], ...(side > 0 ? [wing[c], wing[b]] : [wing[b], wing[c]]))
+    }
+  }
+  return {
+    positions: new Float32Array(positions),
+    normals: new Float32Array(normals),
+    indices: new Uint16Array(indices),
+  }
 }
 
 export function initBirdBuffers(gpu) {
   const geo = buildBirdGeometry()
   const V = GPUBufferUsage.VERTEX
-  const instanceBuffer = gpu.createBuffer(BIRD_COUNT * 12 * 4, V | GPUBufferUsage.COPY_DST)
+  const instanceData = new Float32Array(BIRD_COUNT * BIRD_INSTANCE_FLOATS)
+  const instanceBuffer = gpu.createBuffer(instanceData.byteLength, V | GPUBufferUsage.COPY_DST)
   return {
     instanceBuffer,
-    streams: [gpu.createBuffer(geo.positions, V), gpu.createBuffer(geo.flex, V), instanceBuffer],
-    instanceData: new Float32Array(BIRD_COUNT * 12),
-    vertexCount: geo.count,
+    instanceData,
     instanceCount: BIRD_COUNT,
+    // Normals come last: the shadow pass does without them.
+    streams: [gpu.createBuffer(geo.positions, V), instanceBuffer, gpu.createBuffer(geo.normals, V)],
+    indices: gpu.createBuffer(geo.indices, GPUBufferUsage.INDEX),
+    indexFormat: "uint16",
+    indexCount: geo.indices.length,
   }
 }
 

@@ -146,6 +146,8 @@ Shared by New Year (30 December – 1 January) and the flag days (1–7 July, 1�
 
 CPU-side flock simulation. 500 (mobile) / 1000 (desktop) birds. Each frame: separation + alignment + cohesion forces, orbit-seek toward a lemniscate attractor ahead of the camera, mouse-ray repulsion (6 wu radius). Birds are clamped above `BIRD_MIN_ALTITUDE`. Constants (`BIRD_COUNT`, `BIRD_ORBIT_RADIUS`, etc.) are exported so shaders and controls can reference them. `BoidsSystem.update()` is called every frame from `renderer.js`.
 
+It also owns each bird's wing phase and bank angle. The phase is accumulated per frame, never computed as `time * rate`: the rate follows the climb angle, so a product would make the wings jump. The bird is a ~30-vertex indexed starling (`buildBirdGeometry`), posed by `poseBird()` in `bird.inc.wgsl`, which the G-buffer and shadow passes share; `birdLight()` in `deferred-lighting.wgsl` shades it without a shadow map lookup.
+
 ## Atmosphere (`js/shared/atmo.js`)
 
 `preethamPrecompute(turbidity, sunDirY)` returns the 21 Preetham distribution coefficients (zenith XYZ, fRef XYZ, and five-term A–E coefficients for Y, x, y channels) used by the sky shader. `computeAtmosphereSkyColor(timeInfo)` evaluates the model at a representative zenith direction and returns an RGB sky tint for CPU-side surface lighting. Both mirror the GPU `atmosphere()` function in `sky.frag`.

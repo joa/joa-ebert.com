@@ -156,7 +156,7 @@ const UNIFORM_SEED = {
   shadow: [0.3], // alphaThreshold
   grass: [1.0, 1.0, 0.3], // heightFactor, widthFactor, alphaThreshold
   flower: [0.6, 0.5, 1.0], // sway, alphaThreshold, heightFactor
-  bird: [0.05, 0.05, 0.07, 0.6, 3.0, 0.4], // colour, then wing amplitude/beat/scale defaults
+  bird: [0.05, 0.05, 0.07, 0.41, 0.6], // colour, then wing amplitude/scale defaults
   ssao: [16.0, 0.05, 1.0], // radius, bias, temporalAlpha
   bloomExtract: [0.8], // threshold
   // colour.rgb, opacity, sizeScale, kind, ambient, baseOpacity. Opacity and
@@ -1151,8 +1151,7 @@ export class Renderer {
   #writeBirdUniforms(timeInfo) {
     const { f } = this.#uniforms.bird
     f[3] = timeInfo.birdWingAmplitude ?? 0.41
-    f[4] = timeInfo.birdWingBeat ?? 0.09
-    f[5] = timeInfo.birdScale ?? 0.6
+    f[4] = timeInfo.birdScale ?? 0.6
     this.#uniforms.bird.write()
   }
 
@@ -1654,7 +1653,11 @@ export class Renderer {
     this.#drawStaticCasters(pass)
 
     const birds = this.#geo.bird
-    if (birds) this.#drawInstanced(pass, this.#pipelines.birdShadow, this.#bg.bird, birds, birds.vertexCount, birds.instanceCount) // prettier-ignore
+    if (birds) {
+      pass.setPipeline(this.#pipelines.birdShadow)
+      pass.setBindGroup(1, this.#bg.bird)
+      this.#drawIndexed(pass, birds, birds.instanceCount)
+    }
 
     for (const mod of this.#eventModules) mod.renderShadow(pass, ctx)
     pass.end()
@@ -1711,7 +1714,11 @@ export class Renderer {
     this.#drawObject(pass, this.#pipelines.bike, this.#bg.bikeObject, this.#geo.bike)
 
     const birds = this.#geo.bird
-    if (birds) this.#drawInstanced(pass, this.#pipelines.bird, this.#bg.bird, birds, birds.vertexCount, birds.instanceCount) // prettier-ignore
+    if (birds) {
+      pass.setPipeline(this.#pipelines.bird)
+      pass.setBindGroup(1, this.#bg.bird)
+      this.#drawIndexed(pass, birds, birds.instanceCount)
+    }
 
     for (const mod of this.#eventModules) mod.renderGBuffer(pass, ctx)
     pass.end()
